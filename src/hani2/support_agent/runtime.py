@@ -636,6 +636,22 @@ class SupportAgent:
             return {"ok": False, "error": f"no past negotiation {pid!r} among yours", "you_hold": held}
         return {"ok": True, "negotiation": self.run_on_doc(lambda: past_view(self.session, rec, who="assistant", max_offers=60))}
 
+    def past_negotiation_preferences(self, pid: str) -> dict:
+        """The preferences of the side in the participant's role in one past negotiation the
+        Assistant holds, and how alike they are to the participant's (``{"ok", "preferences"}``):
+        as much of them as the Assistant knows of the participant's own, never the opponent's.
+        Needs ``private_info``."""
+        denied = self._denied(Capability.PRIVATE_INFO)
+        if denied:
+            return denied
+        from hani2.information import past_self_preferences
+
+        st = self.session.information
+        rec = st.past_by_id(pid)
+        if rec is None or rec["id"] not in st.assistant_past:
+            return {"ok": False, "error": f"no past negotiation {pid!r} among yours", "you_hold": list(st.assistant_past)}
+        return {"ok": True, "preferences": self.run_on_doc(lambda: past_self_preferences(self.session, rec, "assistant"))}
+
     def _executable_capabilities(self) -> set[str]:
         caps = set()
         for c in self.capabilities.effective():

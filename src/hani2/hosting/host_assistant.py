@@ -187,6 +187,9 @@ def _hosted_class(klass: type) -> type:
     def past_negotiation(self, pid: str) -> dict:
         return self._hosted_runner.call("show_past_negotiation", {"id": pid})
 
+    def past_negotiation_preferences(self, pid: str) -> dict:
+        return self._hosted_runner.call("past_negotiation_preferences", {"id": pid})
+
     def read_tool(self, name: str, max_chars: int = 4000) -> dict:
         return self._hosted_runner.call("read_tool", {"name": name})
 
@@ -225,7 +228,8 @@ def _hosted_class(klass: type) -> type:
         pass
 
     for n, fn in (("ask_user", ask_user), ("opponent_view", opponent_view), ("private_information", private_information),
-                  ("past_negotiation", past_negotiation), ("read_tool", read_tool),
+                  ("past_negotiation", past_negotiation),
+                  ("past_negotiation_preferences", past_negotiation_preferences), ("read_tool", read_tool),
                   ("available_tools", available_tools), ("add_tool", add_tool), ("remove_tool", remove_tool),
                   ("use_tool", use_tool), ("context", context), ("run_on_doc", run_on_doc),
                   ("_post_async", _post_async), ("on_draft_changed", on_draft_changed)):

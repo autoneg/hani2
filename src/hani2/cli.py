@@ -452,15 +452,20 @@ def generate(
     seed: Annotated[int, typer.Option(help="The same seed, type and slot always give the same scenario.")] = 0,
     force: Annotated[bool, typer.Option("--force")] = False,
     scenario_set: Annotated[Optional[str], typer.Option("--set", help="Generate the types of this scenario set (default: the active set).")] = None,
+    past: Annotated[int, typer.Option("--past", help="Also simulate this many past negotiations per scenario "
+                                      "(saved with their conditions in _past_negotiations.yaml); 0: none.")] = 0,
+    past_options: Annotated[Optional[str], typer.Option("--past-options", help="The conditions of --past: a JSON/YAML "
+                                                        "file or inline JSON, e.g. '{\"opponent_preferences\": \"any\", "
+                                                        "\"keep\": \"offers\"}'.")] = None,
 ):
-    """Generate a pool of scenarios (filtered by opposition level)."""
+    """Generate a pool of scenarios (filtered by opposition level), optionally with past negotiations."""
     from hani2.make_scenarios import generate as _gen
 
     _gen(types=types, count=count, base=base, human_index=human_index, cache_inverter=cache_inverter,
          rebuild_inverses_only=rebuild_inverses, min_opposition=min_opposition, max_opposition=max_opposition,
          set_reservations=set_reservations, user_reserved_max=user_reserved_max,
          agent_reserved_max=agent_reserved_max, max_tries=max_tries, seed=seed, force=force,
-         scenario_set=scenario_set)
+         scenario_set=scenario_set, past=past, past_options=past_options)
 
 
 @app.command()
@@ -544,35 +549,73 @@ def scenario_new(
     typer.echo("Edit the YAML files, then run: hani2 scenario check " + str(dest))
 
 
+def _agent_option(mode: str | None, agents: str | None) -> dict | None:
+    if mode is None and agents is None:
+        return None
+    from hani2.past_negotiations import agent_choice
+
+    return agent_choice({**agent_choice(mode or "variable"),
+                         **({"agents": [a.strip() for a in agents.split(",") if a.strip()]} if agents else {})})
+
+
 @scenario_app.command("past")
 def scenario_past(
     paths: Annotated[list[Path], typer.Argument(help="Scenario folders, categories or whole scenario directories.")],
-    count: Annotated[int, typer.Option(help="How many past negotiations to write per scenario.")] = 6,
+    count: Annotated[int, typer.Option(help="How many past negotiations to write per scenario (and role).")] = 10,
     preferences: Annotated[str, typer.Option(help="How the past parties' preferences relate to the scenario's: "
-                                             "similar, same or different.")] = "similar",
+                                             "same, similar or any (different is an old name of any).")] = "similar",
+    self_preferences: Annotated[Optional[str], typer.Option(
+        help="The same for your side (the participant's role) only (default: as --preferences).")] = None,
     opponent_preferences: Annotated[Optional[str], typer.Option(
-        help="The same for every role but --human-role (default: as --preferences).")] = None,
-    human_role: Annotated[Optional[str], typer.Option(help="The role the participant plays (for --opponent-preferences).")] = None,
+        help="The same for the opponent only (default: as --preferences).")] = None,
+    self_reserved: Annotated[Optional[str], typer.Option(
+        help="Your side's value on disagreement: same, similar or any (default: same with the same preferences, "
+             "else similar).")] = None,
+    opponent_reserved: Annotated[Optional[str], typer.Option(
+        help="The opponent's value on disagreement: same, similar or any.")] = None,
+    self_agent: Annotated[Optional[str], typer.Option(
+        help="Who negotiated for your side: same, variable, runtime, or a negotiator name (always that one).")] = None,
+    self_agents: Annotated[Optional[str], typer.Option(
+        help="The negotiators your side's agent is chosen from (comma-separated; default: standard negmas ones).")] = None,
+    opponent_agent: Annotated[Optional[str], typer.Option(
+        help="Who negotiated for the opponent: same, variable, runtime, or a negotiator name.")] = None,
+    opponent_agents: Annotated[Optional[str], typer.Option(
+        help="The negotiators the opponent's agent is chosen from (comma-separated).")] = None,
+    keep: Annotated[str, typer.Option(help="full (every message with its text) or offers (only the offers).")] = "full",
+    human_role: Annotated[Optional[str], typer.Option(
+        help="Your side's role (default: the role the participant plays by the default rule).")] = None,
+    all_roles: Annotated[bool, typer.Option("--all-roles", help="Write records for every role as your side, "
+                                            "so the file serves whichever role the participant gets.")] = False,
     noise: Annotated[float, typer.Option(help="How far similar preferences move (0 to 1).")] = 0.25,
     n_steps: Annotated[int, typer.Option(help="Rounds of each simulated negotiation.")] = 20,
     seed: Annotated[int, typer.Option(help="Extra seed (the scenario's name is always part of it).")] = 0,
     force: Annotated[bool, typer.Option("--force", help="Replace an existing _past_negotiations.yaml.")] = False,
 ):
-    """Simulate past negotiations for scenario folders and save them as _past_negotiations.yaml.
+    """Simulate past negotiations for scenario folders and save them, with the conditions they were
+    generated under, as _past_negotiations.yaml.
 
-    A study that gives past negotiations to the participant or the Assistant (the
-    ``information`` setting) uses a folder's file instead of simulating its own, so every
-    participant meets the same records. Edit the file to add notes or real negotiations."""
+    A study that uses past negotiations (the ``information`` setting) uses a folder's file instead
+    of simulating its own, so every participant meets the same records. ``runtime`` agents are only
+    known in a session: here they vary between the records. Edit the file to add notes or real
+    negotiations."""
     from hani2 import information as info
+    from hani2 import past_negotiations as pn
     from hani2 import scenario_store as store
     from hani2.scenarios import registry
 
-    if preferences not in info.PREFERENCE_MODES or (opponent_preferences and opponent_preferences not in info.PREFERENCE_MODES):
-        raise typer.BadParameter(f"use one of {', '.join(info.PREFERENCE_MODES)}")
+    for v in (preferences, self_preferences, opponent_preferences, self_reserved, opponent_reserved):
+        if v is not None and pn.mode(v, None) is None:
+            raise typer.BadParameter(f"{v!r}: use one of {', '.join(pn.CHOICES)}")
+    if keep not in pn.KEEP:
+        raise typer.BadParameter(f"--keep: use one of {', '.join(pn.KEEP)}")
     registry.load_plugins()
-    settings = {**info.DEFAULTS["past_negotiations"], "count": count, "preferences": preferences,
-                "opponent_preferences": opponent_preferences, "noise": noise, "n_steps": n_steps, "seed": seed,
-                "human_role": human_role}
+    settings = pn.settings_for(count=count, preferences=preferences, self_preferences=self_preferences,
+                               opponent_preferences=opponent_preferences, self_reserved=self_reserved,
+                               opponent_reserved=opponent_reserved, self_agent=_agent_option(self_agent, self_agents),
+                               opponent_agent=_agent_option(opponent_agent, opponent_agents), keep=keep,
+                               noise=noise, n_steps=n_steps, seed=seed)
+    if pn.needs_runtime(pn.conditions(settings)):
+        typer.echo("note: runtime agents are known only in a session; here they vary between the records")
     n = n_err = 0
     for root in paths:
         for f in store.scenario_folders(root):
@@ -585,8 +628,9 @@ def scenario_past(
                 typer.echo(f"ERROR {f}: does not load")
                 n_err += 1
                 continue
-            recs = info.simulate_past_negotiations(s, settings, seed_text=f"{s.outcome_space.name}|{f.name}")
-            info.write_past_file(f, recs)
+            roles = [str(u.name) for u in s.ufuns] if all_roles else ([human_role] if human_role else None)
+            recs, cond = pn.generate_for(s, settings, roles=roles, seed_text=f"{s.outcome_space.name}|{f.name}")
+            info.write_past_file(f, recs, cond)
             agreed = sum(1 for r in recs if r.get("agreement"))
             typer.echo(f"ok    {f}: {len(recs)} past negotiations ({agreed} with an agreement)")
     typer.echo(f"{n} scenario(s), {n_err} with errors")

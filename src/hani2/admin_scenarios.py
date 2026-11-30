@@ -403,3 +403,179 @@ def admin_scenario_preferences(token: str, body: dict = Body(default_factory=dic
 def admin_scenario(name: str, layer: str | None = None, study: str | None = None, project: str | None = None,
                    scenario: str | None = None, generate: int | None = None, rule: str | None = None):
     return describe_scenario(name, need_layer(layer, study, project), scenario, generate, rule)
+
+
+# --------------------------------------------------------------------------- #
+# Past negotiations of the example on screen (hani2.past_negotiations)        #
+# --------------------------------------------------------------------------- #
+_PAST: dict[str, dict[str, Any]] = {}
+"""Per plot token: ``{"status", "records", "conditions", "error", "saved"}`` of past negotiations
+generated in the explorer (a pool scenario's are also written to its folder)."""
+_PAST_LOCK = threading.Lock()
+
+
+def _past_folder(folder: Path | None) -> Path | None:
+    """The scenario folder past negotiations of the example are saved in (``None``: a generated
+    sample or a bundled template, which keep them in memory only)."""
+    from hani2.config import PACKAGE_DIR
+
+    if folder is None:
+        return None
+    f = Path(folder)
+    try:
+        if not f.is_dir() or not store._is_scenario_dir(f) or f.resolve().is_relative_to(PACKAGE_DIR.resolve()):
+            return None
+    except OSError:
+        return None
+    return f
+
+
+def _past_summary(s: Any, rec: dict, own: str) -> dict:
+    roles = [str(r) for r in rec.get("roles") or []]
+    other = next((r for r in roles if r != own), "")
+    u, rv, sim, ag = (rec.get(k) or {} for k in ("utilities", "reserved_values", "similarity", "agents"))
+    return {"id": rec.get("id"), "self_role": own, "opponent_role": other,
+            "self_agent": ag.get(own) or (rec.get("styles") or {}).get(own, ""),
+            "opponent_agent": ag.get(other) or (rec.get("styles") or {}).get(other, ""),
+            "agreement": rec.get("agreement"), "ended_by": rec.get("ended_by", ""), "steps": rec.get("steps"),
+            "self_utility": _num(u.get(own)), "opponent_utility": _num(u.get(other)),
+            "self_reserved": _num(rv.get(own)), "opponent_reserved": _num(rv.get(other)),
+            "self_similarity": _num(sim.get(own)), "opponent_similarity": _num(sim.get(other)),
+            "n_offers": len([o for o in rec.get("offers") or [] if o.get("offer") is not None]),
+            "n_messages": len([o for o in rec.get("offers") or [] if o.get("text")]),
+            "agent_choice": rec.get("agent_choice") or {}}
+
+
+def _past_state(token: str) -> dict:
+    """The past negotiations of the example (``token``): those generated here, else its folder's file."""
+    from hani2 import information as info
+    from hani2 import past_negotiations as pn
+
+    s, human_idx, _, folder = _shown(token)
+    roles = _role_names(s)
+    with _PAST_LOCK:
+        job = dict(_PAST.get(token) or {})
+    pf = _past_folder(folder)
+    if job.get("status") in ("pending", "failed") or job.get("records") is not None:
+        records, cond = job.get("records") or [], job.get("conditions")
+        source = "saved" if job.get("saved") else "generated"
+    else:
+        records, cond = (info.load_past_file(pf) or []), info.load_past_conditions(pf)
+        source = "file" if records else "none"
+    participant = roles[human_idx] if human_idx is not None and 0 <= human_idx < len(roles) else roles[0]
+    return {
+        "status": job.get("status") or "ok", "error": job.get("error") or "", "source": source,
+        "file": str(pf / info.PAST_FILE) if pf is not None and (pf / info.PAST_FILE).exists() else None,
+        "can_save": pf is not None, "roles": roles, "participant_role": participant,
+        "conditions": cond, "conditions_text": pn.conditions_text(cond),
+        "negotiations": [_past_summary(s, r, str(r.get("self_role") or participant)) for r in records],
+        "choices": list(pn.CHOICES), "agent_modes": list(pn.AGENT_MODES), "keep": list(pn.KEEP),
+        "agents": pn.agent_options(), "default_count": pn.DEFAULT_COUNT,
+    }
+
+
+def _past_records(token: str) -> list[dict]:
+    from hani2 import information as info
+
+    _, _, _, folder = _shown(token)
+    with _PAST_LOCK:
+        job = _PAST.get(token) or {}
+    if job.get("records") is not None:
+        return list(job["records"])
+    return info.load_past_file(_past_folder(folder)) or []
+
+
+def past_detail(token: str, pid: str) -> dict:
+    """One past negotiation of the example: its summary, every message (as a chat) and its plot."""
+    import json as _json
+
+    from hani2 import past_negotiations as pn
+
+    s, human_idx, _, _ = _shown(token)
+    rec = next((r for r in _past_records(token) if str(r.get("id")) == pid), None)
+    if rec is None:
+        raise HTTPException(404, f"no past negotiation {pid!r}")
+    roles = _role_names(s)
+    participant = roles[human_idx] if human_idx is not None and 0 <= human_idx < len(roles) else roles[0]
+    own = str(rec.get("self_role") or participant)
+    other = next((r for r in rec.get("roles") or [] if r != own), "")
+    messages = []
+    for o in rec.get("offers") or []:
+        by = str(o.get("by"))
+        messages.append({"round": int(o.get("step") or 0) + 1, "by": by, "side": "self" if by == own else "opponent",
+                         "offer": o.get("offer"), "text": o.get("text"),
+                         "self_utility": _num((o.get("utilities") or {}).get(own)),
+                         "opponent_utility": _num((o.get("utilities") or {}).get(other))})
+    fig = pn.utility_figure(s.outcome_space, rec, own, other, height=460)
+    figure = _json.loads(fig.to_json())
+    prefs = {}
+    for r in (own, other):
+        u = pn.ufun_from_data((rec.get("ufuns") or {}).get(r), s.outcome_space, r)
+        if u is not None:
+            from hani2.information import preference_part
+
+            prefs[r] = preference_part(u, "full")
+    return {"summary": _past_summary(s, rec, own), "messages": messages, "figure": figure,
+            "keep": rec.get("keep", "full"), "preferences": prefs}
+
+
+def generate_past(token: str, body: dict) -> dict:
+    """Generate the example's past negotiations in the background with the conditions in ``body``
+    (``count``, the six choices, ``keep``, ``n_steps``, ``noise``, ``seed``, ``roles``); a pool
+    scenario's are written to its folder (``save`` false keeps them here only)."""
+    from hani2 import information as info
+    from hani2 import past_negotiations as pn
+
+    s, _, _, folder = _shown(token)
+    keys = ("count", "self_preferences", "opponent_preferences", "self_reserved", "opponent_reserved",
+            "self_agent", "opponent_agent", "keep", "n_steps", "noise", "seed")
+    try:
+        settings = pn.settings_for(**{k: body.get(k) for k in keys if body.get(k) not in (None, "")})
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, f"bad conditions: {e}") from None
+    if settings["count"] <= 0 or settings["count"] > 500:
+        raise HTTPException(400, "count must be between 1 and 500")
+    roles = [str(r) for r in (body.get("roles") or []) if str(r)] or None
+    pf = _past_folder(folder) if body.get("save", True) else None
+    with _PAST_LOCK:
+        if (_PAST.get(token) or {}).get("status") == "pending":
+            raise HTTPException(409, "past negotiations are already being generated for this example")
+        _PAST[token] = {"status": "pending", "records": None}
+
+    def run() -> None:
+        try:
+            recs, cond = pn.generate_for(s, settings, roles=roles,
+                                         seed_text=f"{s.outcome_space.name}|{pf.name if pf else token}")
+            if pf is not None:
+                info.write_past_file(pf, recs, cond)
+            with _PAST_LOCK:
+                _PAST[token] = {"status": "ok", "records": recs, "conditions": cond, "saved": pf is not None}
+        except Exception as e:  # noqa: BLE001
+            import traceback
+
+            traceback.print_exc()
+            with _PAST_LOCK:
+                _PAST[token] = {"status": "failed", "records": None, "error": str(e)}
+
+    threading.Thread(target=run, name="hani2-explorer-past", daemon=True).start()
+    return _past_state(token)
+
+
+@router.get("/api/admin/scenarios/past/{token}")
+def admin_scenario_past(token: str):
+    """The past negotiations of the example a details call just showed (by its ``plot_token``): the
+    conditions they were generated under and a summary of each (``status`` ``pending`` while they
+    are generated: poll)."""
+    return _past_state(token)
+
+
+@router.get("/api/admin/scenarios/past/{token}/{pid}")
+def admin_scenario_past_one(token: str, pid: str):
+    """One past negotiation of the example: every message and its 2D utility plot."""
+    return past_detail(token, pid)
+
+
+@router.post("/api/admin/scenarios/past/{token}")
+def admin_scenario_past_generate(token: str, body: dict = Body(default_factory=dict)):
+    """Generate past negotiations for the example under the conditions in the body."""
+    return generate_past(token, body)

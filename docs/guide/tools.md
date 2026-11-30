@@ -37,6 +37,7 @@ A tool is created once per session and stays for the rest of it; later scenarios
 | Preferences | upper | load | yes (permanent) | everyone | A summary with your hints (collapsible, on top), a donut chart (or one bar) of your issue weights, a bar chart of the value of every option of the selected issue, your value on disagreement, and a collapsible explanation of how a deal's value is computed. |
 | Briefing | upper | load | yes | when the participant has a private briefing or decisions only they make ([Who knows what](information.md)) | The participant's private instructions and limits, and which issues and actions only they decide. |
 | Past Negotiations | upper | load | yes | when the participant holds past negotiations ([Who knows what](information.md)) | The past negotiations in this scenario that the participant holds: a table of them, and for the one picked its offers in a chart and a table. It says how many more the Assistant holds. |
+| Related Negotiations | upper | load | yes | admins; everyone with `information.past_negotiations.tool: everyone` ([Who knows what](information.md#the-related-negotiations-tool)) | Explore the past negotiations: the conditions they were generated under, a summary of each with how alike your side's preferences were, and one of them as a chat or a plot (2D for admins; worth to your side and options offered for participants, who do not see the opponent's side). |
 | Market Research | upper | load | yes | when the participant gets market research ([Who knows what](information.md)) | What parties like the opponent usually want: typical issue weights, the option of each issue most often liked best, the most likely best deal and the usual value on disagreement. |
 | My Results | upper | always | yes (permanent) | logged-in users (not guests) | Your score (per scenario, your best results without the worst, averaged over scenarios), the number of negotiations and agreements, a per-scenario score table and a searchable table of every negotiation you finished, with a column picker. Practice rounds appear in the table but not in the score or counts. |
 | Value Histogram | lower | start | yes | everyone | How often each value of the selected issues was offered by you and by the opponent. Bar charts for discrete issues with at most 25 values, histograms otherwise. Options: which issues, include your offers, two columns. |
@@ -147,6 +148,22 @@ the one picked under **Show negotiation**, its result, a chart of how both sides
 holds. See [Past negotiations](information.md#past-negotiations).
 
 ![The Past Negotiations tool](../assets/screens/tool-past-negotiations.png)
+
+### Related Negotiations
+
+**Admins, and everyone when `information.past_negotiations.tool` is `everyone`.** It opens with
+the conditions the past negotiations were generated under. A table follows: who negotiated for
+each side, the result, the rounds, what your side got, and how alike your side's preferences were
+to yours (*Like your preferences*, 1 being the same ranking of deals). Pick one and show it:
+
+- **as a chat:** every offer and message, round by round;
+- **as a plot:** an admin sees the negotiation in a 2D plot of both sides' utilities, with the
+  values on disagreement. A participant sees what each offer was worth to their side and a
+  histogram of the options each side offered.
+
+Admins see every record and the opponent's side. A participant sees the records they hold,
+without the opponent's utilities or value on disagreement (unless `tool_opponent` is on). See
+[The Related Negotiations tool](information.md#the-related-negotiations-tool).
 
 ### Market Research
 

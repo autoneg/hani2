@@ -85,6 +85,7 @@ def builtin_tool_classes() -> list[type[Tool]]:
         b.ScenarioInfoTool,
         it.BriefingTool,
         it.PastNegotiationsTool,
+        it.RelatedNegotiationsTool,
         it.MarketResearchTool,
         b.UserResultsTool,
         b.ValueHistogramTool,

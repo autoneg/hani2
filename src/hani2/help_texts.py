@@ -259,7 +259,9 @@ participant and the Assistant by **Participant's share**.""",
 |---|---|
 | `same` | the same preferences as this one |
 | `similar` | preferences close to these (the default) |
-| `different` | unrelated preferences |""",
+| `any` | unrelated preferences (`different` is an old name) |
+
+Your side and the opponent can differ: see *Your side's past preferences* and *Opponent's past preferences*.""",
         section="Information", key="information.past_negotiations.preferences", docs="information.md"),
     "information.market_research.audience": Help(
         "Market research", "Who gets statistics about how preferences in the scenario are usually distributed",
@@ -319,9 +321,57 @@ participant and the Assistant by **Participant's share**.""",
         'Only the participant may', 'Actions the Assistant may only suggest',
         'Any of `send`, `accept` and `end`: the Assistant points at the button instead of acting.',
         section="Information", docs="information.md#decisions-only-the-human-makes"),
+    "information.past_negotiations.enabled": Help(
+        "Simulated past negotiations", "The on/off switch of past negotiations, in general, for a project or for a study",
+        """\
+Yes: every scenario comes with past negotiations — its own `_past_negotiations.yaml` when it has one,
+else simulated ones (10, unless **Past negotiations** says how many) — and all of them go to the
+Assistant unless **Participant's share** is set. No: none at all, whatever the count. Empty: the count
+decides (0, the default, is none). The past-negotiation settings merge key by key from the general
+settings to the project and the study, so a study that only flips this switch keeps the project's
+other choices. The Assistant reads its records through its functions; admins explore them with the
+Related Negotiations tool.""",
+        section="Information", key="information.past_negotiations.enabled", docs="information.md#past-negotiations"),
+    "information.past_negotiations.self_preferences": Help(
+        "Your side's past preferences", "How the past party in the participant's role relates to the participant",
+        '`same`, `similar` or `any`; empty: as Past preferences.',
+        section="Information", docs="information.md#past-negotiations"),
+    "information.past_negotiations.self_reserved": Help(
+        "Your side's past value on disagreement", "The past party's value on disagreement in the participant's role",
+        '`same`, `similar` or `any` (anywhere in the lower 60% of its range); empty: `same` with the same preferences, else `similar`.',
+        section="Information", docs="information.md#past-negotiations"),
+    "information.past_negotiations.opponent_reserved": Help(
+        "Opponent's past value on disagreement", "The past opponent's value on disagreement",
+        '`same`, `similar` or `any`; empty: `same` with the same preferences, else `similar`.',
+        section="Information", docs="information.md#past-negotiations"),
+    "information.past_negotiations.self_agent": Help(
+        "Your side's past agent", "Who negotiated for the participant's side in the past negotiations",
+        """\
+`same`: one agent for every record (`agent`, else one chosen at random from `agents`); `variable`:
+one of `agents` per record (empty: the standard negotiators); `runtime`: the participant's Assistant
+on autopilot (or the autopilot's negotiator), played when the negotiation starts.""",
+        section="Information", docs="information.md#past-negotiations"),
+    "information.past_negotiations.opponent_agent": Help(
+        "Opponent's past agent", "Who negotiated for the opponent in the past negotiations",
+        """\
+`same`, `variable` (see Your side's past agent) or `runtime`: the opponent the participant faces,
+played when the negotiation starts (a person or a self-hosted opponent cannot: the agent then varies).""",
+        section="Information", docs="information.md#past-negotiations"),
+    "information.past_negotiations.keep": Help(
+        "Keep in a record", "The whole negotiation with its text, or only the offers",
+        '`full` (the default): every message with its text; `offers`: only the offers exchanged.',
+        section="Information", docs="information.md#past-negotiations"),
+    "information.past_negotiations.tool": Help(
+        "Related Negotiations tool", "Who gets the tool that explores the past negotiations",
+        '`admins` (the default) or `everyone`. Admins see every record with both sides; a participant sees the records they hold, without the opponent\'s utilities and values on disagreement unless **Opponent in the tool** is on.',
+        section="Information", docs="information.md#the-related-negotiations-tool"),
+    "information.past_negotiations.tool_opponent": Help(
+        "Opponent in the tool", "Show participants the opponent's side in Related Negotiations",
+        "No (the default): participants see what offers were worth to their side, the options offered and how alike their side's preferences were. Yes: also the opponent's utilities, values on disagreement and the 2D plot. The Assistant never sees them.",
+        section="Information", docs="information.md#the-related-negotiations-tool"),
     "information.past_negotiations.opponent_preferences": Help(
         "Opponent's past preferences", "Past preferences for the opponent's side only",
-        '`similar`, `same` or `different`; empty: as Past preferences.',
+        '`similar`, `same` or `any`; empty: as Past preferences.',
         section="Information", docs="information.md#past-negotiations"),
     "information.past_negotiations.noise": Help(
         'How different is similar', 'How far similar preferences move',
@@ -892,6 +942,7 @@ REQUIRED = (
     "information.preferences.human",
     "information.preferences.assistant",
     "information.preferences.reserved_value",
+    "information.past_negotiations.enabled",
     "information.past_negotiations.count",
     "information.past_negotiations.human_share",
     "information.past_negotiations.preferences",
@@ -908,7 +959,15 @@ REQUIRED = (
     "information.preferences.show_totals_to_partial",
     "information.control.human_only_issues",
     "information.control.human_only_actions",
+    "information.past_negotiations.tool",
     "information.past_negotiations.opponent_preferences",
+    "information.past_negotiations.self_preferences",
+    "information.past_negotiations.self_reserved",
+    "information.past_negotiations.opponent_reserved",
+    "information.past_negotiations.self_agent",
+    "information.past_negotiations.opponent_agent",
+    "information.past_negotiations.keep",
+    "information.past_negotiations.tool_opponent",
     "information.past_negotiations.noise",
     "information.past_negotiations.shared",
     "information.past_negotiations.assignment",

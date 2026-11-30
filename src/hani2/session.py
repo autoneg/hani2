@@ -556,6 +556,8 @@ class NegotiationSession:
             if not from_study and key in study_env:
                 continue  # the study folder's env.json is more specific than project.yaml
             v = projects.setting(key, None, ref=ref)
+            if key == "information" and isinstance(v, dict):
+                v = self._layered_past_negotiations(v, ref, study)
             if v is not None:
                 self.admin_prefs[key] = v
         opp = projects.setting("opponents", None, ref=ref)
@@ -570,6 +572,24 @@ class NegotiationSession:
             opp = self.study_mode_info.filled.get("opponents")  # a Paired study without opponents
         if opp:
             self.admin_prefs["opponent_types"] = [o.strip() for o in opp.split(",")] if isinstance(opp, str) else list(opp)
+
+    def _layered_past_negotiations(self, block: dict, ref: Any, study: Any) -> dict:
+        """``block`` (the study's or the project's ``information``) with its ``past_negotiations``
+        merged key by key over the layers below: env.json's, then the project's, then the study's.
+        So a study that only switches past negotiations on keeps the project's other choices. The
+        rest of the block replaces the one below as a whole."""
+        layers = [(self.admin_prefs.get("information") or {}).get("past_negotiations")]
+        try:
+            layers.append((projects.get_project(ref).defaults.get("information") or {}).get("past_negotiations"))
+        except Exception:  # noqa: BLE001
+            pass
+        if study is not None and isinstance(study.overrides.get("information"), dict):
+            layers.append(study.overrides["information"].get("past_negotiations"))
+        merged: dict = {}
+        for layer in layers:
+            if isinstance(layer, dict):
+                merged = information._deep_merge(merged, layer)
+        return {**block, "past_negotiations": merged} if merged else block
 
     #: the study's mode (see hani2.study_modes; ``None`` outside a study)
     study_mode_info: Any = None
@@ -1015,7 +1035,10 @@ class NegotiationSession:
         if audience == "assistant":
             return {**st.describe_split(),
                     "how_to_use": "The participant and you know different things. Call get_private_information for "
-                                  "what only you know (and show_past_negotiation for one record). The participant "
+                                  "what only you know (with the past negotiations you hold and the conditions they "
+                                  "were generated under), show_past_negotiation for every offer of one record and "
+                                  "past_negotiation_preferences for the preferences of its side in the participant's "
+                                  "role (never the opponent's). The participant "
                                   "cannot see your share unless you tell them; ask them about theirs."}
         return {"split": True}
 
@@ -2954,6 +2977,8 @@ class NegotiationSession:
             tl = self.mechanism.nmi.time_limit if self.mechanism else None
             self.deadline = (time.time() + float(tl)) if tl and tl != float("inf") else None
         self._mark_paired_used()
+        if self.match is not None:
+            self._start_past_negotiations(None)  # a person: the run-time opponent cannot play them
         if self.recorder is not None:
             self.recorder.start()
         self._add_tools("start")
@@ -3543,6 +3568,16 @@ class NegotiationSession:
             agent.attach(self)
         self.ss["opponent_user"] = None
         self._finish_make_mechanism(scenario, hi, agent, human_name)
+        self._start_past_negotiations(partner)
+
+    def _start_past_negotiations(self, partner: Any) -> None:
+        """Play this round's run-time past negotiations in the background (see :mod:`hani2.past_runtime`)."""
+        try:
+            from hani2 import past_runtime
+
+            past_runtime.start(self, partner)
+        except Exception:  # noqa: BLE001 - never stop a round for this
+            traceback.print_exc()
 
     def _mechanism_params(self) -> dict[str, Any]:
         """The negotiation's mechanism parameters (admin settings and the round's time limit)."""

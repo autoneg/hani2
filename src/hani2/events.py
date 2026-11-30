@@ -73,6 +73,15 @@ CREATE TABLE IF NOT EXISTS sessions (
 """
 
 
+#: sessions whose id starts with this log nothing: the headless sessions that play past
+#: negotiations (see hani2.past_runtime)
+SILENT_PREFIX = "past:"
+
+
+def _silent(session_id: Any) -> bool:
+    return str(session_id or "").startswith(SILENT_PREFIX)
+
+
 def _enabled() -> bool:
     return os.environ.get("HANI2_EVENTS", "1").lower() not in ("0", "false", "no", "off")
 
@@ -117,6 +126,8 @@ def log_event(
     utility_value: float | None = None,
     duration_ms: float | None = None,
 ) -> None:
+    if _silent(session_id):
+        return
     try:
         from hani2.recording.recorder import on_log_event
 
@@ -149,7 +160,7 @@ def log_event(
 
 
 def start_session_record(sid: str, user: str, mode: str, ip: str | None = None, user_agent: str | None = None) -> None:
-    if not _enabled():
+    if not _enabled() or _silent(sid):
         return
     try:
         from hani2 import projects
