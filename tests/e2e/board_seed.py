@@ -67,7 +67,7 @@ def _write(ref: StudyRef, rows: list[dict]) -> None:
         d.mkdir(parents=True, exist_ok=True)
         f = d / f"{rid}.hrec"
         f.write_bytes(b"placeholder recording for the seeded leaderboard\n")
-        eval_cache._write_entry(ref, rid, {"version": eval_cache.VERSION, "id": rid, "recording": f"{r['user']}/{f.name}",
+        eval_cache._write_entry(ref, rid, {"version": eval_cache.VERSION, "metrics": eval_cache.METRICS_VERSION, "id": rid, "recording": f"{r['user']}/{f.name}",
                                            "file": f.name, "size": f.stat().st_size, "complete": True, "row": r,
                                            "errors": [], "judged": {}, "updated": r["started"]})
 

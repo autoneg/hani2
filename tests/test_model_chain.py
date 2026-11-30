@@ -263,8 +263,104 @@ def test_litellm_kwargs_from_the_entry(hani2_home, monkeypatch):
                                                            "top_p": 0.9, "seed": 3}}])
     kw = mc.litellm_kwargs(mc.resolve("assistant"))
     assert kw["model"] == "anthropic/claude-sonnet-5-5" and kw["api_key"] == SECRET
-    assert kw["reasoning_effort"] == "low" and kw["max_tokens"] == 99 and kw["seed"] == 3
+    assert kw["reasoning_effort"] == "low" and kw["max_tokens"] == 99
     assert "temperature" not in kw and "top_p" not in kw  # Claude 5 models refuse sampling parameters
+    assert "seed" not in kw  # Anthropic takes no seed (litellm's list): left out rather than failing the call
+
+
+# --------------------------------------------------------------------------- #
+# What an entry's model takes (the console's entry controls)                   #
+# --------------------------------------------------------------------------- #
+def _opts(d, **kw):
+    return mc.entry_options(mc.parse_entry(d), **kw)
+
+
+def test_entry_options_of_a_known_reasoning_model(hani2_home):
+    o = _opts({"provider": "openai", "model": "gpt-5"}, ask_server=False)
+    assert o["sources"] == ["litellm"] and o["effort"]["support"] == "yes"
+    assert o["effort"]["levels"][0] == "none" and "xhigh" in o["effort"]["levels"]
+    assert o["thinking"] == {"support": "yes", "kind": "effort"}  # set through the effort level
+    assert o["params"]["max_tokens"] == "yes" and o["params"]["top_p"] == "no" and o["params"]["num_ctx"] == "no"
+
+
+def test_entry_options_of_a_known_model_that_does_not_reason(hani2_home):
+    o = _opts({"provider": "openai", "model": "gpt-4o"}, ask_server=False)
+    assert o["effort"]["support"] == "no" and o["thinking"]["support"] == "no"
+    assert o["params"]["temperature"] == o["params"]["top_p"] == o["params"]["seed"] == "yes"
+
+
+def test_entry_options_of_claude_5_take_a_budget_and_no_sampling(hani2_home):
+    o = _opts({"provider": "anthropic", "model": "claude-sonnet-5-5"}, ask_server=False)
+    assert o["thinking"] == {"support": "yes", "kind": "budget"}
+    assert o["params"]["temperature"] == o["params"]["top_p"] == o["params"]["top_k"] == "no"
+
+
+def test_entry_options_of_an_unknown_model_show_everything(hani2_home):
+    o = _opts({"provider": "openrouter", "model": "nobody/never-heard-of-it"}, ask_server=False)
+    assert o["sources"] == [] and o["effort"]["support"] == "unknown"
+    assert set(o["params"].values()) == {"unknown"}  # nothing hidden because it could not be checked
+
+
+def test_entry_options_of_a_harness_pass_only_what_it_reads(hani2_home):
+    o = _opts({"provider": "claude-code", "model": "opus"}, ask_server=False)
+    assert o["sources"] == ["harness"] and o["effort"]["support"] == "yes" and "max" in o["effort"]["levels"]
+    assert {k for k, v in o["params"].items() if v == "yes"} == {"temperature", "top_p", "max_tokens"}
+
+
+def test_entry_options_ask_the_ollama_server(hani2_home, monkeypatch):
+    conns.add({"name": "cloud", "provider": "ollama_cloud", "auth": "api_key"}, api_key=SECRET)
+    asked = []
+
+    def show(url, body, headers=None):
+        asked.append((url, body["model"], (headers or {}).get("Authorization")))
+        return {"capabilities": ["completion", "tools", "thinking"] if body["model"] == "thinker" else ["completion"]}
+
+    monkeypatch.setattr(mc, "_http_post", show)
+    mc._SHOW_CACHE.clear()
+    on = _opts({"connection": "cloud", "model": "thinker"})
+    assert on["sources"] == ["ollama"] and on["thinking"] == {"support": "yes", "kind": "toggle"}
+    assert on["effort"]["support"] == "no" and set(on["params"].values()) == {"yes"}  # num_ctx, top_k included
+    off = _opts({"connection": "cloud", "model": "plain"})
+    assert off["thinking"]["support"] == "no"
+    _opts({"connection": "cloud", "model": "thinker"})  # cached
+    assert [a[1] for a in asked] == ["thinker", "plain"] and asked[0][0].endswith("/api/show")
+    assert asked[0][2] == f"Bearer {SECRET}"
+    # gpt-oss thinks at an effort level and is not asked
+    oss = _opts({"connection": "cloud", "model": "gpt-oss:120b"})
+    assert oss["effort"]["support"] == "yes" and oss["thinking"]["kind"] == "effort" and len(asked) == 2
+
+
+def test_entry_options_never_fail(hani2_home, monkeypatch):
+    conns.add({"name": "cloud", "provider": "ollama_cloud", "auth": "api_key"}, api_key=SECRET)
+
+    def down(*a, **k):
+        raise OSError("offline")
+
+    monkeypatch.setattr(mc, "_http_post", down)
+    mc._SHOW_CACHE.clear()
+    o = _opts({"connection": "cloud", "model": "somemodel"})
+    assert o["thinking"] == {"support": "unknown", "kind": "toggle"}  # unknown, still offered
+    monkeypatch.setattr(mc, "_litellm_facts", lambda *a: 1 / 0)
+    o = _opts({"provider": "openai", "model": "gpt-5"}, ask_server=False)
+    assert o["params"] and o["effort"]["support"] == "unknown"
+
+
+def test_each_offered_thinking_control_changes_the_call():
+    # toggle (Ollama): think on / off
+    assert mc.thinking_kwargs("ollama", "qwen3:8b", False, None) == {"think": False}
+    assert mc.thinking_kwargs("ollama", "qwen3:8b", True, None) == {"think": True}
+    # budget (Anthropic, Gemini)
+    for lp in ("anthropic", "gemini"):
+        assert mc.thinking_kwargs(lp, "m", 2048, None) == {"thinking": {"type": "enabled", "budget_tokens": 2048}}
+    # effort (everyone else; gpt-oss on Ollama)
+    assert mc.thinking_kwargs("openai", "gpt-5", None, "high") == {"reasoning_effort": "high"}
+    assert mc.thinking_kwargs("ollama", "gpt-oss:120b", None, "low") == {"reasoning_effort": "low"}
+
+
+def test_entry_options_endpoint(admin):
+    r = admin.post("/api/admin/models/entry-options", json={"entry": {"provider": "openai", "model": "gpt-4o"}})
+    assert r.status_code == 200 and r.json()["params"]["temperature"] == "yes"
+    assert admin.post("/api/admin/models/entry-options", json={"entry": {"model": ""}}).status_code == 400
 
 
 def test_hard_failure_moves_to_the_next_entry(hani2_home, monkeypatch):

@@ -891,7 +891,7 @@ def litellm_kwargs(res: Resolution, **overrides: Any) -> dict[str, Any]:
 
         harness.install_litellm_provider()
     params = {**res.entry.params, **{k: v for k, v in overrides.items() if v is not None}}
-    for k in _drop_for(res.connection, res.model):
+    for k in (*_drop_for(res.connection, res.model), *_unsupported(res, params)):
         params.pop(k, None)
     kw: dict[str, Any] = {"model": res.litellm_model}
     kw.update(conns.call_kwargs(res.connection))
@@ -914,7 +914,7 @@ def thinking_kwargs(litellm_provider: str, model: str, thinking: Any, effort: An
     ``high``/``xhigh``/``max``; ``reasoning_effort`` in litellm).
 
     * Ollama: ``think`` (``false`` switches a thinking model's reasoning off; gpt-oss takes the effort);
-    * Anthropic: a token budget becomes ``thinking={"type": "enabled", "budget_tokens": n}``;
+    * Anthropic and Gemini: a token budget becomes ``thinking={"type": "enabled", "budget_tokens": n}``;
       ``true`` without an effort is ``reasoning_effort="medium"``;
     * everyone else: ``reasoning_effort`` (``false`` without an effort leaves it out)."""
     out: dict[str, Any] = {}
@@ -937,7 +937,7 @@ def thinking_kwargs(litellm_provider: str, model: str, thinking: Any, effort: An
         elif effort:
             out["reasoning_effort"] = effort
         return out
-    if budget is not None and litellm_provider == "anthropic":
+    if budget is not None and litellm_provider in BUDGET_PROVIDERS:
         if budget > 0:
             out["thinking"] = {"type": "enabled", "budget_tokens": budget}
         return out
@@ -948,6 +948,158 @@ def thinking_kwargs(litellm_provider: str, model: str, thinking: Any, effort: An
     if effort or thinking:
         out["reasoning_effort"] = effort or "medium"
     return out
+
+
+# --------------------------------------------------------------------------- #
+# What an entry's model takes (the console's entry controls)                   #
+# --------------------------------------------------------------------------- #
+#: providers whose thinking takes a token budget (``thinking: <n>``)
+BUDGET_PROVIDERS = ("anthropic", "gemini")
+#: the common sampling parameters with a control of their own, besides ``thinking`` and ``effort``
+COMMON_PARAMS = ("temperature", "top_p", "top_k", "max_tokens", "seed", "stop", "frequency_penalty",
+                 "presence_penalty", "num_ctx")
+#: the effort levels each provider accepts (``reasoning_effort``); others take low / medium / high
+EFFORT_LEVELS: dict[str, tuple[str, ...]] = {
+    "openai": ("none", "minimal", "low", "medium", "high", "xhigh"),
+    "anthropic": ("low", "medium", "high", "xhigh", "max"),
+    "claude-code": ("low", "medium", "high", "xhigh", "max"),
+    "codex": ("minimal", "low", "medium", "high", "xhigh"),
+}
+DEFAULT_EFFORT_LEVELS = ("low", "medium", "high")
+#: parameters every Ollama model takes (Ollama ignores what a model does not use)
+_OLLAMA_PARAMS = COMMON_PARAMS
+#: parameters a harness passes on (see :func:`litellm_kwargs`)
+_HARNESS_PARAMS = ("temperature", "top_p", "max_tokens")
+#: OpenAI-style names litellm checks; the others (top_k, num_ctx) are provider options it passes through
+_LITELLM_CHECKED = ("temperature", "top_p", "max_tokens", "seed", "stop", "frequency_penalty", "presence_penalty")
+_SHOW_CACHE: dict[tuple[str, str], tuple[float, list[str] | None]] = {}
+_SHOW_TTL = 600.0
+
+
+def _http_post(url: str, body: dict, headers: dict[str, str] | None = None) -> Any:
+    """POST ``body`` to ``url`` and return the JSON reply (raises on any failure). Replaced in tests."""
+    import httpx
+
+    r = httpx.post(url, json=body, headers=headers or {}, timeout=conns.probe_timeout())
+    r.raise_for_status()
+    return r.json()
+
+
+def ollama_capabilities(c: conns.Connection | None, model: str) -> list[str] | None:
+    """What an Ollama model can do (``thinking``, ``tools``, ``vision`` …) from the server's
+    ``/api/show``; ``None`` when it cannot be asked. Cached for ten minutes."""
+    if c is None or c.preset.probe != "ollama_tags":
+        return None
+    key = (c.base, model)
+    hit = _SHOW_CACHE.get(key)
+    if hit and time.time() - hit[0] < _SHOW_TTL:
+        return hit[1]
+    caps: list[str] | None
+    try:
+        k = conns.api_key(c)
+        data = _http_post(f"{c.base}/api/show", {"model": model}, {"Authorization": f"Bearer {k}"} if k else None)
+        caps = [str(x) for x in data.get("capabilities") or []] if isinstance(data, dict) else None
+    except Exception:  # noqa: BLE001 - unknown, never an error
+        caps = None
+    _SHOW_CACHE[key] = (time.time(), caps)
+    return caps
+
+
+def _litellm_facts(litellm_provider: str, model: str) -> tuple[bool, bool, list[str]]:
+    """``(known, reasons, supported params)`` from litellm's model list (``known`` false: it has no record)."""
+    try:
+        import litellm
+
+        known = any(k in litellm.model_cost for k in (f"{litellm_provider}/{model}", model))
+        reasons = bool(litellm.supports_reasoning(model=model, custom_llm_provider=litellm_provider))
+        params = list(litellm.get_supported_openai_params(model=model, custom_llm_provider=litellm_provider) or [])
+        return known, reasons, params
+    except Exception:  # noqa: BLE001
+        return False, False, []
+
+
+def _connection_of(e: Entry) -> conns.Connection | None:
+    try:
+        if e.connection:
+            return conns.get(e.connection)
+        res = resolve_entry(e)
+        return res.connection
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def entry_options(e: Entry, *, ask_server: bool = True, connection: conns.Connection | None = None) -> dict[str, Any]:
+    """Which controls the console offers for an entry, each ``yes``, ``no`` or ``unknown``:
+
+    * ``thinking``: ``kind`` ``toggle`` (on/off: Ollama thinking models), ``budget`` (a token budget:
+      Anthropic, Gemini) or ``effort`` (thinking is set through the effort level only);
+    * ``effort``: the levels the provider takes;
+    * ``params``: the common sampling parameters (:data:`COMMON_PARAMS`).
+
+    Unknown models get every control (``unknown``): nothing is hidden because it could not be checked.
+    Never raises."""
+    model = e.model
+    c = connection or _connection_of(e)
+    provider = c.provider if c else e.provider
+    preset = prov.get(provider) if provider else None
+    lp = c.litellm if c else (preset.litellm if preset else "")
+    harness_name = preset.harness if preset else ""
+    out: dict[str, Any] = {"provider": provider or "", "litellm_provider": lp, "model": model, "sources": []}
+    params = {p: "unknown" for p in COMMON_PARAMS}
+    thinking = {"support": "unknown", "kind": "effort"}
+    effort = {"support": "unknown", "levels": list(EFFORT_LEVELS.get(harness_name or lp, DEFAULT_EFFORT_LEVELS))}
+    try:
+        if harness_name:
+            out["sources"].append("harness")
+            params = {p: "yes" if p in _HARNESS_PARAMS else "no" for p in COMMON_PARAMS}
+            effort["support"] = "yes"
+        elif lp == "ollama":
+            params = {p: "yes" if p in _OLLAMA_PARAMS else "no" for p in COMMON_PARAMS}
+            if (model or "").startswith("gpt-oss"):  # thinks at an effort level, cannot switch it off
+                thinking, effort["support"] = {"support": "yes", "kind": "effort"}, "yes"
+            else:
+                caps = ollama_capabilities(c, model) if ask_server else None
+                if caps is not None:
+                    out["sources"].append("ollama")
+                    on = "thinking" in caps
+                    thinking = {"support": "yes" if on else "no", "kind": "toggle"}
+                    effort["support"] = "no"
+                else:
+                    thinking = {"support": "unknown", "kind": "toggle"}
+                    effort["support"] = "no"
+                    out["note"] = "The Ollama server could not be asked whether this model thinks."
+        else:
+            known, reasons, supported = _litellm_facts(lp, model)
+            if known:
+                out["sources"].append("litellm")
+                for p in _LITELLM_CHECKED:
+                    params[p] = "yes" if p in supported else "no"
+                params["num_ctx"] = "no"
+                params["top_k"] = "yes" if lp in ("anthropic", "gemini") else "unknown"
+                r = "yes" if (reasons or "reasoning_effort" in supported) else "no"
+                effort["support"] = r
+                thinking = {"support": r, "kind": "budget" if lp in BUDGET_PROVIDERS else "effort"}
+            elif lp in BUDGET_PROVIDERS:
+                thinking["kind"] = "budget"
+        for p in _drop_for(c, model):  # refused by the model (Claude 5 sampling)
+            params[p] = "no"
+    except Exception:  # noqa: BLE001 - the controls still show, as unknown
+        traceback.print_exc()
+    out.update(params=params, thinking=thinking, effort=effort)
+    return out
+
+
+def _unsupported(res: Resolution, params: dict[str, Any]) -> list[str]:
+    """The common parameters of ``params`` the entry's model is known to refuse (dropped, so a stale
+    parameter never breaks a call)."""
+    keys = [k for k in params if k in COMMON_PARAMS]
+    if not keys or res.entry is None:
+        return []
+    try:
+        opts = entry_options(res.entry, ask_server=False, connection=res.connection)
+    except Exception:  # noqa: BLE001
+        return []
+    return [k for k in keys if opts["params"].get(k) == "no"]
 
 
 _HARD = ("HarnessError", "HarnessUnavailable", "HarnessTimeout", "AuthenticationError", "NotFoundError", "APIConnectionError", "ServiceUnavailableError",

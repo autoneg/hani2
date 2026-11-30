@@ -402,7 +402,8 @@ The model chains of the chosen layer, one group per purpose (`default`, the Assi
 opponents, tools, offer extraction and message writing, the judge). A purpose without a chain
 in the layer shows the chain in effect and where it comes from; **Set a chain here** gives the layer
 its own chain. Each entry has a connection (or "the provider's first connection"), a model,
-parameters (`temperature=0.2, max_tokens=800`) and a label. You can test, move, duplicate and remove
+settings (thinking and effort where the model supports them, temperature, max output tokens and the
+other common parameters; see [Entry settings](models.md#entry-settings)) and a label. You can test, move, duplicate and remove
 an entry. **Test chains** shows which entry each purpose resolves to now, and why each earlier entry
 was skipped; with unsaved changes it tests those. See [Models and connections](models.md#model-chains).
 

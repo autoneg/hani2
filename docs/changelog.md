@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+**Settings for every model entry.** Each entry of a model chain or sequence has a settings panel in
+the console instead of a text box. It offers thinking (on/off, or a token budget for Anthropic and
+Gemini) and effort (the provider's own levels) where the model supports them, plus temperature,
+max output tokens, top p, top k, seed, stop sequences, frequency and presence penalties, the Ollama
+context length, and any other parameter. What the model takes is checked with litellm's model list
+or the Ollama server's `/api/show`. A model that cannot be checked shows every control, and a
+setting the model is known to refuse is left out of calls rather than failing them. Anthropic and
+Gemini now both take a thinking budget. New endpoint: `POST /api/admin/models/entry-options`.
+
 **LLM cost in neutral terms.** The `llm_usage` metric now reports tokens the way every provider bills
 them: `llm_input_tokens` and `llm_output_tokens`, the cached part of the input
 (`llm_cached_input_tokens`) and the reasoning part of the output (`llm_reasoning_tokens`). It also
@@ -16,7 +25,8 @@ Also new: `llm_cache_write_tokens` (input written to the prompt cache, billed di
 `llm_output_tps` (output tokens per second of call time), and cached, reasoning and cache-write
 tokens for each role. A metric that cannot be evaluated for a negotiation never fails the
 evaluation: its columns are left empty and the other metrics are computed. Malformed call records
-count 0.
+count 0. A finished game whose recording can no longer be evaluated keeps its cached row instead
+of leaving the boards.
 
 **Simulated past negotiations** give the Assistant knowledge the human lacks.
 

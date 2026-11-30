@@ -610,6 +610,25 @@ def test_games_reach_the_board_through_the_cache(hani2_home):
     again = eval_cache.read_entry(ref, e0["id"])
     assert again["metrics"] == eval_cache.METRICS_VERSION and again["judged"]["ja_overall"] == 5.0
     assert again["row"]["llm_input_tokens"] == 0 and again["row"]["opponent_tokens"] == 0  # no LLM in these games
+    # a finished game that can no longer be evaluated keeps its row (never taken off the board by a metric)
+    entry = eval_cache.read_entry(ref, e0["id"])
+    entry.pop("metrics")
+    eval_cache._write_entry(ref, e0["id"], entry)
+
+    def broken(*a, **k):
+        raise RuntimeError("a metric cannot be evaluated")
+
+    import hani2.evaluation as evaluation
+
+    real = evaluation.evaluate_recording
+    evaluation.evaluate_recording = broken
+    try:
+        rows, info = eval_cache.rows(ref)
+    finally:
+        evaluation.evaluate_recording = real
+    assert len(rows) == 4 and info["failed"] == 0
+    kept = eval_cache.read_entry(ref, e0["id"])
+    assert kept["metrics"] == eval_cache.METRICS_VERSION and kept["row"] == again["row"] and "a metric" in kept["kept"]
 
 
 def test_cli_show_refresh_and_project_export(hani2_home, tmp_path, monkeypatch):

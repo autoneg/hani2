@@ -237,6 +237,17 @@ async def admin_resolve_models(body: dict = Body(default={}), layer: str | None 
     return await run_in_threadpool(_run)
 
 
+@router.post("/api/admin/models/entry-options")
+async def admin_entry_options(body: dict = Body(...)):
+    """Which settings an entry's model takes (thinking, effort, sampling parameters): each ``yes``,
+    ``no`` or ``unknown``; see :func:`hani2.model_chain.entry_options`. Never fails for an unknown model."""
+    try:
+        e = model_chain.parse_entry(body.get("entry"))
+    except model_chain.ChainError as err:
+        raise HTTPException(400, str(err)) from None
+    return await run_in_threadpool(model_chain.entry_options, e)
+
+
 @router.post("/api/admin/models/test-entry")
 async def admin_test_entry(body: dict = Body(...)):
     """Check one entry; with ``call: true`` also send a one-word request."""

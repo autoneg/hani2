@@ -824,3 +824,36 @@ def test_models_page_edits_named_sequences(new_page):
     assert not p.errors, p.errors
     # leave the shared server as it was
     assert p.request.put("/api/admin/models?layer=settings", data={}).ok
+
+
+def test_models_page_entry_settings(new_page):
+    """An entry's settings: effort and the parameters the model takes, aliases folded into one key, the
+    other parameters kept, refused ones hidden."""
+    p = new_page(viewport={"width": 1400, "height": 900})
+    assert p.request.post("/api/auth/login", data={"username": "admin", "password": "adminpass"}).ok
+    entry = {"provider": "openai", "model": "gpt-5", "params": {"reasoning_effort": "low", "logprobs": True}}
+    assert p.request.put("/api/admin/models?layer=settings", data={"default": [entry]}).ok
+    try:
+        p.goto("/admin#models")
+        p.reload()
+        group = p.locator("#setting-models-default")
+        group.get_by_role("button", name="Entry 1 settings").click()
+        panel = group.locator('[data-setting="entry-0-settings"]')
+        expect(panel.get_by_text("What this model takes, from litellm")).to_be_visible()
+        effort = panel.get_by_label("Entry 1 effort")
+        expect(effort).to_have_value("low")
+        assert "xhigh" in effort.locator("option").all_inner_texts()
+        expect(panel.get_by_label("Entry 1 top p")).to_have_count(0)  # gpt-5 refuses top_p: not offered
+        expect(panel.get_by_label("Entry 1 other parameters")).to_have_value("logprobs=true")
+        effort.select_option("high")
+        temp = panel.get_by_label("Entry 1 temperature")
+        temp.fill("0.4")
+        temp.press("Enter")
+        with p.expect_response(lambda r: "/api/admin/models" in r.url and r.request.method == "PUT") as resp:
+            p.locator("button.btn-primary", has_text="Save").click()
+        assert resp.value.ok, resp.value.text()
+        saved = p.request.get("/api/admin/models?layer=settings").json()["own"]["default"][0]["params"]
+        assert saved == {"effort": "high", "logprobs": True, "temperature": 0.4}  # one effort key, nothing lost
+        assert not p.errors, p.errors
+    finally:
+        assert p.request.put("/api/admin/models?layer=settings", data={}).ok

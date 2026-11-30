@@ -104,7 +104,7 @@ A chain is a list of entries. Each entry gives:
 | `connection` | The connection to use, by name. |
 | `provider` | Instead of `connection`: use the provider's first connection (or its implicit one). |
 | `model` | The model id, as the provider names it. |
-| `params` | Optional parameters passed to the call: `temperature`, `max_tokens`, `top_p`, `effort` (or `reasoning`, sent as `reasoning_effort`), `thinking` (see [Thinking and effort](#thinking-and-effort)) and any other parameter the provider takes. Keys, tokens, headers and addresses are refused here; they belong to a connection. |
+| `params` | Optional parameters passed to the call: `thinking` and `effort` (or `reasoning`, `reasoning_effort`; see [Thinking and effort](#thinking-and-effort)), `temperature`, `max_tokens`, `top_p`, `top_k`, `seed`, `stop`, `frequency_penalty`, `presence_penalty`, `num_ctx` (Ollama's context length; see [Entry settings](#entry-settings)) and any other parameter the provider takes. Keys, tokens, headers and addresses are refused here; they belong to a connection. |
 | `label` | An optional name shown in the console and the results. |
 
 Entries are identified by their position, so a model can appear more than once with different
@@ -266,12 +266,45 @@ sequence also fails visibly: it does not quietly use another layer's chain. The 
 | Parameter | Values | What is sent |
 | --- | --- | --- |
 | `effort` | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (as far as the model supports them) | `reasoning_effort`. litellm translates it for each provider. |
-| `thinking` | `true`, `false`, or a token budget (`2048`) | Ollama: `think: true/false` (gpt-oss models take the effort instead). Anthropic: a budget becomes `thinking: {"type": "enabled", "budget_tokens": n}`. Others: `true` without an effort means `effort: medium`, and `false` leaves the effort out. A mapping is passed as the provider's own `thinking` parameter. |
+| `thinking` | `true`, `false`, or a token budget (`2048`) | Ollama: `think: true/false` (gpt-oss models take the effort instead). Anthropic and Gemini: a budget becomes `thinking: {"type": "enabled", "budget_tokens": n}`. Others: `true` without an effort means `effort: medium`, and `false` leaves the effort out. A mapping is passed as the provider's own `thinking` parameter. |
 
 `thinking: false` is safe for every Ollama model. `thinking: true`, or an `effort`, is refused by
 Ollama models that cannot think (for example `smollm2`), and that error is not retried with the
 next entry. Set it only for models that support it. Claude 5 models get no `temperature`, `top_p`
 or `top_k`, whatever the entry says.
+
+### Entry settings
+
+In the admin console each entry has a **settings** button (the sliders, showing the parameters
+set). It opens the entry's settings, with a control for each of the settings below. They are the
+ones most providers take:
+
+| Setting | Key | What it does |
+| --- | --- | --- |
+| Thinking | `thinking` | On or off (Ollama thinking models), or a token budget (Anthropic, Gemini). For the other providers thinking is set by the effort. |
+| Effort | `effort` | How hard a reasoning model thinks; the list shows the levels the provider takes. |
+| Temperature | `temperature` | Randomness: 0 is the most predictable. |
+| Max output tokens | `max_tokens` | The longest reply (thinking included for most models). |
+| Top p, top k | `top_p`, `top_k` | Sample only from the most likely tokens. |
+| Seed | `seed` | The same seed gives the same reply where the provider supports it. |
+| Stop sequences | `stop` | Texts that end the reply. |
+| Frequency and presence penalty | `frequency_penalty`, `presence_penalty` | Fewer repeated words; more new topics. |
+| Context length | `num_ctx` | Ollama: the context window in tokens. |
+| Other parameters | any | Anything else the provider takes, as `name=value`. |
+
+What the model takes is checked when the settings open. Known models are checked against litellm's
+model list; Ollama models are checked by asking the Ollama server (`/api/show`, whether the model
+thinks); a harness takes what it passes on. Each setting is then shown as taken, refused or
+unknown:
+
+- A refused setting is hidden unless the entry already has it. In that case it is shown with a
+  warning.
+- A model that could not be checked, or is not in the lists, gets every control.
+- The settings never fail a call. A common setting the model is known to refuse is left out of the
+  request instead of being sent, so a setting left over from another model never breaks a call.
+
+The console writes one key per setting. An older `reasoning_effort` or `reasoning` becomes
+`effort`, and parameters without a control stay as they are under **Other parameters**.
 
 ### The Assistant's model sequences
 
@@ -518,6 +551,7 @@ All of these are admin only.
 | `PUT /api/admin/models?layer=…` | Replace a layer's chains (`{}` removes them). As with every setting, a console opened in a study must name the layer (409 otherwise). |
 | `POST /api/admin/models/resolve?layer=…` | Which entry each purpose (`purposes`) and each named sequence (`sequences`) resolves to; `{chains}` tries a `models.json` you have not saved yet, `{purpose}` or `{sequence}` checks only one. |
 | `POST /api/admin/models/test-entry` | Check one entry; with `"call": true`, also send a one-word request. |
+| `POST /api/admin/models/entry-options` | What an entry's model takes, `{entry}` → `thinking` (`support`, `kind`: `toggle`, `budget` or `effort`), `effort` (`support`, `levels`), `params` (each common setting `yes`, `no` or `unknown`), `sources`. Never fails for an unknown model. |
 
 Connection endpoints accept no layer other than `settings`. `models` is also a settings kind of
 `/api/admin/settings/{kind}`, and that endpoint checks chains in the same way.

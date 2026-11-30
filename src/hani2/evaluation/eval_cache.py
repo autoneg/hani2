@@ -147,6 +147,35 @@ def evaluate_file(ref: Any, path: Path, *, previous: dict | None = None) -> dict
             "judged": dict((previous or {}).get("judged") or {}), "updated": _now()}
 
 
+def _keepable(entry: dict | None, path: Path) -> bool:
+    """A finished game's entry for this very file (the recording did not change, only the metrics did)."""
+    try:
+        return (isinstance(entry, dict) and not entry.get("unfinished") and isinstance(entry.get("row"), dict)
+                and entry.get("file") == path.name and entry.get("size") == path.stat().st_size)
+    except OSError:
+        return False
+
+
+def _recompute(ref: Any, path: Path, prev: dict | None) -> dict | None:
+    """``evaluate_file``, except that a finished game whose recording did not change keeps its row when it
+    cannot be evaluated again (an error, or no longer read as a finished game): a metric that cannot be
+    evaluated never takes a game off the boards. The kept entry is marked current, so it is not read again
+    until the file changes."""
+    keep = _keepable(prev, path)
+    try:
+        new = evaluate_file(ref, path, previous=prev)
+    except Exception as e:  # noqa: BLE001
+        if not keep:
+            raise
+        traceback.print_exc()
+        assert prev is not None
+        return {**prev, "metrics": METRICS_VERSION, "kept": f"{type(e).__name__}: {e}"[:300], "updated": _now()}
+    if keep and (new is None or new.get("unfinished")):
+        assert prev is not None
+        return {**prev, "metrics": METRICS_VERSION, "kept": "not read as a finished game", "updated": _now()}
+    return new
+
+
 def update(ref: Any, path: Path) -> dict | None:
     """Compute and write the entry of one recording; ``None`` when it is not a finished game."""
     from hani2.recording.format import recording_id
@@ -155,7 +184,7 @@ def update(ref: Any, path: Path) -> dict | None:
     with _LOCK:
         prev = read_entry(ref, rid)
         if not _fresh(prev, path):
-            prev = evaluate_file(ref, path, previous=prev)
+            prev = _recompute(ref, path, prev)
             if prev is not None:
                 _write_entry(ref, rid, prev)
         return None if prev is None or prev.get("unfinished") else prev
@@ -177,7 +206,7 @@ def rows(ref: Any, *, fill: bool = True) -> tuple[list[dict], dict[str, Any]]:
             else:
                 try:
                     with _LOCK:
-                        entry = evaluate_file(ref, path, previous=entry)
+                        entry = _recompute(ref, path, entry)
                         if entry is not None:
                             _write_entry(ref, rid, entry)
                             info["computed"] += 1
@@ -209,7 +238,7 @@ def refresh(ref: Any) -> dict[str, int]:
         try:
             with _LOCK:
                 prev = read_entry(ref, rid)
-                entry = evaluate_file(ref, path, previous=prev)
+                entry = _recompute(ref, path, prev)
                 if entry is not None:
                     _write_entry(ref, rid, entry)
                     n["games"] += 0 if entry.get("unfinished") else 1

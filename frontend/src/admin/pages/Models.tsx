@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowDown, ArrowUp, Copy, FlaskConical, ListOrdered, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Copy, FlaskConical, ListOrdered, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { api } from "../../api";
 import { Group } from "../Group";
 import { Row, Tile } from "../Row";
@@ -66,11 +66,148 @@ function parseParams(t: string): Record<string, any> {
   return out;
 }
 
+/* ---------------- an entry's settings: thinking, effort and the common parameters ---------------- */
+type Support = "yes" | "no" | "unknown";
+interface EntryOptions {
+  note?: string;
+  params: Record<string, Support>;
+  thinking: { support: Support; kind: "toggle" | "budget" | "effort" };
+  effort: { support: Support; levels: string[] };
+  sources: string[];
+}
+const EFFORT_KEYS = ["effort", "reasoning_effort", "reasoning"];
+/** the common parameters with a control: key, label, input kind, hint */
+const COMMON: { key: string; label: string; kind: "number" | "int" | "list"; hint: string }[] = [
+  { key: "temperature", label: "Temperature", kind: "number", hint: "Randomness: 0 is the most predictable" },
+  { key: "max_tokens", label: "Max output tokens", kind: "int", hint: "The longest reply (thinking included for most models)" },
+  { key: "top_p", label: "Top p", kind: "number", hint: "Nucleus sampling: only the most likely tokens up to this probability" },
+  { key: "top_k", label: "Top k", kind: "int", hint: "Only the k most likely tokens" },
+  { key: "seed", label: "Seed", kind: "int", hint: "The same seed gives the same reply where the provider supports it" },
+  { key: "stop", label: "Stop sequences", kind: "list", hint: "Comma-separated texts that end the reply" },
+  { key: "frequency_penalty", label: "Frequency penalty", kind: "number", hint: "Above 0: fewer repeated words" },
+  { key: "presence_penalty", label: "Presence penalty", kind: "number", hint: "Above 0: more new topics" },
+  { key: "num_ctx", label: "Context length", kind: "int", hint: "Ollama: the context window in tokens" },
+];
+const CONTROLLED = new Set([...COMMON.map((c) => c.key), ...EFFORT_KEYS, "thinking"]);
+const isPlainThinking = (v: any) => v === undefined || typeof v === "boolean" || typeof v === "number";
+/** the parameters without a control of their own (kept as they are, edited as text) */
+const otherParams = (p: Record<string, any>) => Object.fromEntries(Object.entries(p).filter(([k, v]) => !CONTROLLED.has(k) || (k === "thinking" && !isPlainThinking(v))));
+
+function supportNote(s: Support | undefined, set: boolean) {
+  if (s === "no") return set ? "this model does not take it: it is left out of calls" : "";
+  if (s === "unknown") return "not known whether this model takes it";
+  return "";
+}
+
+/** The settings of one entry: thinking and effort where the model supports them, the common parameters and any other. */
+export function EntrySettings({ e, i, set }: { e: Entry; i: number; set: (e: Entry) => void }) {
+  const [opts, setOpts] = useState<EntryOptions | null>(null);
+  const [failed, setFailed] = useState(false);
+  const target = e.connection ?? e.provider ?? "";
+  useEffect(() => {
+    if (!e.model || !target) return;
+    let live = true;
+    setFailed(false);
+    api("/api/admin/models/entry-options", { body: { entry: { connection: e.connection, provider: e.provider, model: e.model } } })
+      .then((o) => live && setOpts(o))
+      .catch(() => live && (setOpts(null), setFailed(true)));
+    return () => {
+      live = false;
+    };
+  }, [target, e.model]);
+  const p = e.params ?? {};
+  const put = (patch: Record<string, any>, drop: string[] = []) => {
+    const next: Record<string, any> = { ...p };
+    drop.forEach((k) => delete next[k]);
+    Object.entries(patch).forEach(([k, v]) => (v === undefined || v === "" || (Array.isArray(v) && !v.length) ? delete next[k] : (next[k] = v)));
+    set({ ...e, params: Object.keys(next).length ? next : undefined });
+  };
+  const sup = (k: string): Support => (opts?.params?.[k] as Support) ?? "unknown";
+  const effort = EFFORT_KEYS.map((k) => p[k]).find((v) => v !== undefined && v !== null && v !== "");
+  const thinking = isPlainThinking(p.thinking) ? p.thinking : undefined;
+  const tk = opts?.thinking ?? { support: "unknown" as Support, kind: "effort" as const };
+  const ef = opts?.effort ?? { support: "unknown" as Support, levels: ["low", "medium", "high"] };
+  const showThinking = tk.kind !== "effort" && (tk.support !== "no" || thinking !== undefined);
+  const showEffort = ef.support !== "no" || effort !== undefined;
+  const levels = effort && !ef.levels.includes(String(effort)) ? [...ef.levels, String(effort)] : ef.levels;
+  const label = (s: string) => `Entry ${i + 1} ${s}`;
+  const field = "flex flex-col gap-1 text-xs text-muted";
+  const note = (t: string) => t && <span className={t.startsWith("this model") ? "text-bad" : "text-muted/80"}>{t}</span>;
+  return (
+    <div className="grid grid-cols-1 gap-3 border-t border-line/60 bg-paper/40 px-4 py-3 sm:grid-cols-2 lg:grid-cols-3" data-setting={`entry-${i}-settings`}>
+      <div className="col-span-full text-xs text-muted">
+        {failed
+          ? "Could not check what this model takes; every setting is shown."
+          : !opts
+            ? "Checking what this model takes…"
+            : opts.note
+              ? `${opts.note} Empty settings use the provider's defaults.`
+              : opts.sources.length
+              ? `What this model takes, from ${opts.sources.join(" and ")}. Empty settings use the provider's defaults.`
+              : "This model is not in the known lists: every setting is shown, and the provider may refuse some."}
+      </div>
+      {showThinking && (
+        <label className={field}>
+          Thinking
+          {tk.kind === "budget" ? (
+            <TextField label={label("thinking budget")} type="number" value={typeof thinking === "number" ? String(thinking) : ""} className="w-full" commit="blur"
+              placeholder={thinking === true ? "on (default budget)" : "off / default"}
+              onChange={(v) => put({ thinking: v.trim() === "" ? undefined : Math.max(0, Math.round(Number(v))) })} />
+          ) : (
+            <Select label={label("thinking")} value={thinking === undefined ? "" : thinking ? "on" : "off"} className="[&>select]:w-full"
+              options={[{ value: "", label: "Model default" }, { value: "on", label: "On" }, { value: "off", label: "Off" }]}
+              onChange={(v) => put({ thinking: v === "" ? undefined : v === "on" })} />
+          )}
+          {note(supportNote(tk.support, thinking !== undefined) || (tk.kind === "budget" ? "A token budget for reasoning (0: off)" : "Whether the model reasons before it answers"))}
+        </label>
+      )}
+      {showEffort && (
+        <label className={field}>
+          Effort
+          <Select label={label("effort")} value={effort ? String(effort) : ""} className="[&>select]:w-full"
+            options={[{ value: "", label: "Model default" }, ...levels.map((l) => ({ value: l, label: l }))]}
+            onChange={(v) => put({ effort: v || undefined }, EFFORT_KEYS)} />
+          {note(supportNote(ef.support, effort !== undefined) || "How hard a reasoning model thinks")}
+        </label>
+      )}
+      {COMMON.filter((c) => sup(c.key) !== "no" || p[c.key] !== undefined).map((c) => {
+        const v = p[c.key];
+        const shown = c.kind === "list" ? (Array.isArray(v) ? v.join(", ") : (v ?? "")) : v === undefined ? "" : String(v);
+        return (
+          <label key={c.key} className={field} title={c.hint}>
+            {c.label}
+            <TextField label={label(c.label.toLowerCase())} type={c.kind === "list" ? "text" : "number"} value={shown} className="w-full" commit="blur" placeholder="default"
+              onChange={(t) => {
+                if (c.kind === "list") return put({ [c.key]: t.split(",").map((x) => x.trim()).filter(Boolean) });
+                if (t.trim() === "") return put({ [c.key]: undefined });
+                const n = Number(t);
+                if (!Number.isFinite(n)) return;
+                put({ [c.key]: c.kind === "int" ? Math.round(n) : n });
+              }} />
+            {note(supportNote(sup(c.key), v !== undefined) || c.hint)}
+          </label>
+        );
+      })}
+      <label className={`${field} col-span-full`}>
+        Other parameters
+        <TextField label={label("other parameters")} value={paramsText(otherParams(p))} className="w-full" mono commit="blur" placeholder="name=value, … (anything else the provider takes)"
+          onChange={(t) => {
+            const others = otherParams(p);
+            const keep = Object.fromEntries(Object.entries(p).filter(([k]) => !(k in others)));
+            const next = { ...keep, ...parseParams(t) };
+            set({ ...e, params: Object.keys(next).length ? next : undefined });
+          }} />
+      </label>
+    </div>
+  );
+}
+
 const SOURCE_LABEL = (s: string) =>
   s === "legacy" ? "the old single-model settings" : s === "start" ? "the start-time list (--models / HANI2_MODELS)" : s === "overrides" ? "the start-time settings file (--settings)" : s === "settings" ? "the settings folder" : s.startsWith("project:") ? `project ${s.slice(8)}` : s.startsWith("study:") ? `study ${s.slice(6)}` : s || "nowhere";
 
 function EntryRow({ e, i, n, conns, set, move, dup, del }: { e: Entry; i: number; n: number; conns: { value: string; label: string }[]; set: (e: Entry) => void; move: (d: number) => void; dup: () => void; del: () => void }) {
   const [res, setRes] = useState<any>(null);
+  const [open, setOpen] = useState(false);
   const target = e.connection ? e.connection : e.provider ? `provider:${e.provider}` : "";
   const test = async () => {
     try {
@@ -80,7 +217,8 @@ function EntryRow({ e, i, n, conns, set, move, dup, del }: { e: Entry; i: number
     }
   };
   return (
-    <div className="flex flex-wrap items-center gap-2 px-4 py-2.5" data-setting={`entry-${i}`}>
+    <div>
+      <div className="flex flex-wrap items-center gap-2 px-4 py-2.5" data-setting={`entry-${i}`}>
       <span className="w-6 shrink-0 text-right font-mono text-xs text-muted">{i + 1}.</span>
       <Select
         label={`Entry ${i + 1} connection`}
@@ -90,7 +228,9 @@ function EntryRow({ e, i, n, conns, set, move, dup, del }: { e: Entry; i: number
         className="w-44 [&>select]:w-full"
       />
       <TextField label={`Entry ${i + 1} model`} value={e.model} onChange={(v) => set({ ...e, model: v })} className="w-52" mono placeholder="model id" />
-      <TextField label={`Entry ${i + 1} parameters`} value={paramsText(e.params)} onChange={(v) => set({ ...e, params: parseParams(v) })} commit="blur" className="w-64" mono placeholder="temperature=0.2, thinking=false, effort=high" />
+      <button type="button" className="btn-ghost max-w-[18rem] truncate px-2 font-mono text-xs" aria-label={`Entry ${i + 1} settings`} aria-expanded={open} title="Thinking, effort, temperature and the other parameters" onClick={() => setOpen(!open)}>
+        <SlidersHorizontal size={13} /> {paramsText(e.params) || "settings"}
+      </button>
       <TextField label={`Entry ${i + 1} label`} value={e.label ?? ""} onChange={(v) => set({ ...e, label: v || undefined })} className="w-28" placeholder="label" />
       <span className="ml-auto flex items-center gap-0.5">
         {res && (
@@ -104,6 +244,8 @@ function EntryRow({ e, i, n, conns, set, move, dup, del }: { e: Entry; i: number
         <button className="btn-ghost px-1.5" aria-label="Duplicate" title="Duplicate (same model, other parameters)" onClick={dup}><Copy size={14} /></button>
         <button className="btn-ghost px-1.5 text-bad" aria-label="Remove entry" title="Remove entry" onClick={del}><Trash2 size={14} /></button>
       </span>
+      </div>
+      {open && <EntrySettings e={e} i={i} set={set} />}
     </div>
   );
 }
@@ -322,7 +464,7 @@ export function Models() {
       <Group
         id="setting-models-sequences"
         title="Named model sequences"
-        footer="Named sequences merge by name: the most specific layer that mentions a name wins, so a study can override or disable one sequence and keep the others. The Assistant (with the model choice ability), tools and purposes above can use any sequence by name. Parameters: temperature, max_tokens, effort (low, medium, high …), thinking (true, false or a token budget) and any other parameter the provider takes."
+        footer="Named sequences merge by name: the most specific layer that mentions a name wins, so a study can override or disable one sequence and keep the others. The Assistant (with the model choice ability), tools and purposes above can use any sequence by name. Each entry's settings (the sliders button): thinking and effort where the model supports them, temperature, max output tokens, top p, top k, seed, stop sequences, penalties, context length, and any other parameter the provider takes. What the model takes is checked with litellm's model list or the Ollama server; settings it is known to refuse are left out of calls."
       >
         {seqNames
           .filter((n) => n !== "default" && n !== "judge")
