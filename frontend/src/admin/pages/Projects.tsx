@@ -449,8 +449,24 @@ export function InformationRows({ value, onChange, inherit }: { value: any; onCh
   );
   const parts = ["full", "weights", "values", "none"];
   const pn = (k: string) => `information.past_negotiations.${k}`;
+  const choices = ["same", "similar", "any"];
+  const agentSel = (k: "self_agent" | "opponent_agent", label: string) => {
+    const a = info.past_negotiations?.[k];
+    const m = typeof a === "string" ? a : a?.mode ?? "";
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <Select label={label} value={m} onChange={(x) => set("past_negotiations", k, x ? { ...(typeof a === "object" && a ? a : {}), mode: x } : null)} options={[{ value: "", label: `${inherit} (variable)` }, { value: "same", label: "Same agent" }, { value: "variable", label: "Variable" }, { value: "runtime", label: k === "self_agent" ? "At run time: the Assistant on autopilot" : "At run time: the opponent faced" }]} />
+        {m && m !== "runtime" && (
+          <Tags label={`${label}: from`} value={typeof a === "object" && a ? a.agents : undefined} onChange={(x) => set("past_negotiations", k, { ...(typeof a === "object" && a ? a : {}), mode: m, agents: x })} placeholder="Any standard negotiator" suggestions={["BoulwareTBNegotiator", "LinearTBNegotiator", "ConcederTBNegotiator", "NaiveTitForTatNegotiator", "AspirationNegotiator", "HybridWithTextNegotiator"]} />
+        )}
+      </div>
+    );
+  };
   return (
     <>
+      <Row label="Simulated past negotiations" help="information.past_negotiations.enabled" hint="information.past_negotiations.enabled: Yes uses past negotiations of the scenario (its own file, else simulated; 10 unless Past negotiations says how many), No uses none">
+        {yesNo(info.past_negotiations?.enabled, (x) => set("past_negotiations", "enabled", x), "Simulated past negotiations")}
+      </Row>
       <Row label="Participant knows" help="information.preferences.human" hint="information.preferences.human: which part of their own preferences the participant sees">{sel("preferences", "human", "Participant knows", parts)}</Row>
       <Row label="Assistant knows" help="information.preferences.assistant" hint="information.preferences.assistant: which part of the participant's preferences the Assistant knows">{sel("preferences", "assistant", "Assistant knows", parts)}</Row>
       <Row label="Value on disagreement" help="information.preferences.reserved_value" hint="information.preferences.reserved_value: who knows it">{sel("preferences", "reserved_value", "Value on disagreement", ["both", "human", "assistant", "none"])}</Row>
@@ -460,7 +476,10 @@ export function InformationRows({ value, onChange, inherit }: { value: any; onCh
       <Row label="Participant's share" help="information.past_negotiations.human_share" hint="information.past_negotiations.human_share: the fraction of past negotiations the participant gets; the Assistant gets the rest">
         <Stepper label="Participant's share" value={info.past_negotiations?.human_share ?? null} nullable placeholder={inherit.toLowerCase()} step={0.1} min={0} onChange={(x) => set("past_negotiations", "human_share", x == null ? x : Math.min(1, x))} />
       </Row>
-      <Row label="Past preferences" help="information.past_negotiations.preferences" hint="information.past_negotiations.preferences: how the past parties' preferences relate to this negotiation's">{sel("past_negotiations", "preferences", "Past preferences", ["similar", "same", "different"])}</Row>
+      <Row label="Past preferences" help="information.past_negotiations.preferences" hint="information.past_negotiations.preferences: how the past parties' preferences relate to this negotiation's">{sel("past_negotiations", "preferences", "Past preferences", choices)}</Row>
+      <Row label="Related Negotiations tool" help="information.past_negotiations.tool" hint="information.past_negotiations.tool: who gets the tool that explores the past negotiations (admins see every record; a participant sees those they hold)">
+        <Select label="Related Negotiations tool" value={info.past_negotiations?.tool ?? ""} onChange={(x) => set("past_negotiations", "tool", x)} options={[{ value: "", label: `${inherit} (admins)` }, { value: "admins", label: "Admins only" }, { value: "everyone", label: "Everyone" }]} />
+      </Row>
       <Row label="Market research" help="information.market_research.audience" hint="information.market_research.audience: who gets statistics about how preferences in the scenario are usually distributed">{sel("market_research", "audience", "Market research", ["none", "assistant", "human", "both"])}</Row>
       <Row label="Briefings" help="information.briefing" hint="information.briefing: private instructions for one side, added to the scenario's own" wide>
         <BriefingList value={info.briefing} onChange={(x) => setTop("briefing", x)} />
@@ -481,7 +500,14 @@ export function InformationRows({ value, onChange, inherit }: { value: any; onCh
             <Select label="Scenario briefings go to" value={info.briefing_audience ?? ""} onChange={(x) => setTop("briefing_audience", x)} options={[{ value: "", label: `${inherit} (as written)` }, "human", "assistant", "both"]} />
           </Row>
           <Row label="Deal values with partial preferences" help="information.preferences.show_totals_to_partial" hint="information.preferences.show_totals_to_partial: show utilities to a party that knows only part of the preferences">{yesNo(info.preferences?.show_totals_to_partial, (x) => set("preferences", "show_totals_to_partial", x), "Deal values with partial preferences")}</Row>
-          <Row label="Opponent's past preferences" help="information.past_negotiations.opponent_preferences" hint={`${pn("opponent_preferences")}: the same as Past preferences, for the opponent's side only (empty: as Past preferences)`}>{sel("past_negotiations", "opponent_preferences", "Opponent's past preferences", ["similar", "same", "different"])}</Row>
+          <Row label="Opponent's past preferences" help="information.past_negotiations.opponent_preferences" hint={`${pn("opponent_preferences")}: the same as Past preferences, for the opponent's side only (empty: as Past preferences)`}>{sel("past_negotiations", "opponent_preferences", "Opponent's past preferences", choices)}</Row>
+          <Row label="Your side's past preferences" help="information.past_negotiations.self_preferences" hint={`${pn("self_preferences")}: the same, for the participant's side only (empty: as Past preferences)`}>{sel("past_negotiations", "self_preferences", "Your side's past preferences", choices)}</Row>
+          <Row label="Your side's past value on disagreement" help="information.past_negotiations.self_reserved" hint={`${pn("self_reserved")}: empty: same with the same preferences, else similar`}>{sel("past_negotiations", "self_reserved", "Your side's past value on disagreement", choices)}</Row>
+          <Row label="Opponent's past value on disagreement" help="information.past_negotiations.opponent_reserved" hint={`${pn("opponent_reserved")}: empty: same with the same preferences, else similar`}>{sel("past_negotiations", "opponent_reserved", "Opponent's past value on disagreement", choices)}</Row>
+          <Row label="Your side's past agent" help="information.past_negotiations.self_agent" hint={`${pn("self_agent")}: who negotiated for the participant's side`} wide>{agentSel("self_agent", "Your side's past agent")}</Row>
+          <Row label="Opponent's past agent" help="information.past_negotiations.opponent_agent" hint={`${pn("opponent_agent")}: who negotiated for the opponent`} wide>{agentSel("opponent_agent", "Opponent's past agent")}</Row>
+          <Row label="Keep in a record" help="information.past_negotiations.keep" hint={`${pn("keep")}: full (every message with its text) or offers (only the offers)`}>{sel("past_negotiations", "keep", "Keep in a record", ["full", "offers"])}</Row>
+          <Row label="Opponent in the tool" help="information.past_negotiations.tool_opponent" hint={`${pn("tool_opponent")}: show participants the opponent's utilities and values on disagreement (and the 2D plot) in Related Negotiations`}>{yesNo(info.past_negotiations?.tool_opponent, (x) => set("past_negotiations", "tool_opponent", x), "Opponent in the tool")}</Row>
           <Row label="How different is similar" help="information.past_negotiations.noise" hint={`${pn("noise")}: how far "similar" preferences move (0: the same, 1: very different)`}>{num("past_negotiations", "noise", "How different is similar", 0.05, 1)}</Row>
           <Row label="Give every record to both" help="information.past_negotiations.shared" hint={`${pn("shared")}: both get every past negotiation (the share is then ignored)`}>{yesNo(info.past_negotiations?.shared, (x) => set("past_negotiations", "shared", x), "Give every record to both")}</Row>
           <Row label="Who gets which records" help="information.past_negotiations.assignment" hint={`${pn("assignment")}: random (per participant and round) or first (the participant gets the first ones)`}>{sel("past_negotiations", "assignment", "Who gets which records", ["random", "first"])}</Row>
