@@ -96,9 +96,9 @@ export function PastNegotiations({ token }: { token: string }) {
                   {negs.map((n) => (
                     <tr key={n.id} onClick={() => setPick(n.id)} className={`cursor-pointer border-t border-line/70 hover:bg-sunken ${n.id === chosen ? "bg-you/10" : ""}`}>
                       <td className="px-3 py-1.5 font-medium">{n.id}</td>
-                      <td className="px-3 py-1.5">{agentName(n.self_agent)} <span className="text-xs text-muted">{n.self_role}</span></td>
-                      <td className="px-3 py-1.5">{agentName(n.opponent_agent)} <span className="text-xs text-muted">{n.opponent_role}</span></td>
-                      <td className="px-3 py-1.5">{n.agreement ? outcomeText(n.agreement) : <span className="text-muted">No agreement{n.ended_by && n.ended_by !== "agreement" ? ` (${n.ended_by})` : ""}</span>}</td>
+                      <td className="whitespace-nowrap px-3 py-1.5">{agentName(n.self_agent)} <span className="text-xs text-muted">{n.self_role}</span></td>
+                      <td className="whitespace-nowrap px-3 py-1.5">{agentName(n.opponent_agent)} <span className="text-xs text-muted">{n.opponent_role}</span></td>
+                      <td className="whitespace-nowrap px-3 py-1.5" title={n.agreement ? outcomeText(n.agreement) : undefined}>{n.agreement ? "Agreement" : <span className="text-muted">No agreement{n.ended_by && n.ended_by !== "agreement" ? ` (${n.ended_by})` : ""}</span>}</td>
                       <td className="tnum px-3 py-1.5 text-right">{n.steps ?? "—"}</td>
                       <td className="tnum px-3 py-1.5 text-right">{pct(n.self_utility)}</td>
                       <td className="tnum px-3 py-1.5 text-right">{pct(n.opponent_utility)}</td>

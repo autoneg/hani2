@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+**Simulated past negotiations** give the Assistant knowledge the human lacks.
+
+- **Six independent conditions:** your side's and the opponent's preferences and values on
+  disagreement (`same`, `similar`, `any`), and who negotiated for each side (`same`, `variable`, or
+  `runtime`: the opponent being faced, or the human's Assistant on autopilot). Also how many and
+  whether to keep every message or only the offers. They are saved with the records and shown to
+  the admin, the tool and the Assistant.
+- **An on/off switch**, `information.past_negotiations.enabled`, in general, per project or per
+  study.
+- **`hani2 generate --past`** writes past negotiations when making scenarios.
+  `hani2 scenario past` takes the new conditions.
+- **The scenario explorer** generates them for a scenario and shows a summary table and each
+  record as a chat or a 2D plot.
+- **The Related Negotiations tool** is for admins by default; `past_negotiations.tool: everyone`
+  offers it to participants, without the opponent's side.
+- **The Assistant** (Advisor or Copilot) reads them through `get_private_information`,
+  `show_past_negotiation` and the new `past_negotiation_preferences`. It never sees the opponent's
+  preferences or value on disagreement.
+
 Two types of Assistant, and a lighter prompt for the full one.
 
 - **Advisor and Copilot.** A project or study sets `assistant_type`: `copilot` (the default, the

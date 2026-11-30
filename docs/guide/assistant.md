@@ -336,7 +336,7 @@ A capability is one thing the agent may do. Each capability that is not effectiv
 | `tool_use` | Use tools | Read the participant's tools and use their inputs and buttons | `read_tool`, `use_tool` |
 | `llm_tool` | Answer the LLM tool | Write the suggestions of the participant's [LLM offer tool](offer-generators.md#llm) itself, with what it knows and the conversation (otherwise the tool asks its own model); also needs `fill_offer` and/or `fill_text` for the tool's mode | none (`suggest_offer`, called by the tool) |
 | `llm_features` | Answer the AI features | Answer the interface's own AI features: **Write message** and the message written when an offer is sent without one (`auto_generate`) need `fill_text`; **Offer from message** and the offer read from a sent message (`auto_extract`) need `fill_offer`. The default uses the study's own prompts on the Assistant's model (see [The interface's AI features](#the-interfaces-ai-features)); otherwise the interface asks its own model | none (`write_message`, `offer_from_message`, called by the interface) |
-| `private_info` | Its own information | Use what only it knows in this negotiation (past negotiations, market research, part of the participant's preferences); offered only when the human and the Assistant know different things (see [Who knows what](information.md)) | `get_private_information`, `show_past_negotiation` |
+| `private_info` | Its own information | Use what only it knows in this negotiation (past negotiations, market research, part of the participant's preferences); offered only when the human and the Assistant know different things (see [Who knows what](information.md)) | `get_private_information`, `show_past_negotiation`, `past_negotiation_preferences` |
 | `opponent_model` | Estimate the opponent | Share its estimate of what the opponent wants; the participant's Negotiation Plot and Utility-based Selector then show it, marked as an estimate (see [Estimating the opponent](#estimating-the-opponent)) | `set_opponent_estimate` |
 | `opponent_utility` | Know the opponent's preferences (oracle) | See the opponent's utility function and the opponent's utility of every offer (off by default; admin-only) | `get_opponent_utility` |
 | `model_choice` | Choose its language models | Pick one of the study's [named model sequences](models.md#named-sequences) (`default`, `tiny`, `offline`, `small`, `medium`, `large`, …) for its replies and any other task that uses a model (off by default; admin-only; a `model_sequence` set on the class needs no ability) | `list_model_sequences`, `use_model_sequence` |
@@ -790,6 +790,7 @@ and decides itself how its model meets them.
 | `add_tool` | `name` (from `can_add`), `pane`, `focus` | `tool_add` |
 | `get_private_information` | none | `private_info`, in a round where something is split |
 | `show_past_negotiation` | `id` | `private_info`, when the Assistant holds past negotiations |
+| `past_negotiation_preferences` | `id` | `private_info`, when the Assistant holds past negotiations |
 | `remove_tool` | `name` | `tool_add` |
 | `get_opponent_utility` | `offer` (optional, issue name to value) | `opponent_utility` |
 | `list_model_sequences` | none | `model_choice` or `own_models` |

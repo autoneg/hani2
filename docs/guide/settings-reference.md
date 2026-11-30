@@ -286,6 +286,15 @@ More: [Study forms](study-forms.md#what-wins-over-the-files).
 | [Deal values with partial preferences](#setting-information-preferences-show-totals-to-partial) | `information.preferences.show_totals_to_partial` | Show utilities to a party that knows only part of the preferences |
 | [Only the participant may set](#setting-information-control-human-only-issues) | `information.control.human_only_issues` | Issues the Assistant may only suggest values for |
 | [Only the participant may](#setting-information-control-human-only-actions) | `information.control.human_only_actions` | Actions the Assistant may only suggest |
+| [Simulated past negotiations](#setting-information-past-negotiations-enabled) | `information.past_negotiations.enabled` | The on/off switch of past negotiations, in general, for a project or for a study |
+| [Your side's past preferences](#setting-information-past-negotiations-self-preferences) | `information.past_negotiations.self_preferences` | How the past party in the participant's role relates to the participant |
+| [Your side's past value on disagreement](#setting-information-past-negotiations-self-reserved) | `information.past_negotiations.self_reserved` | The past party's value on disagreement in the participant's role |
+| [Opponent's past value on disagreement](#setting-information-past-negotiations-opponent-reserved) | `information.past_negotiations.opponent_reserved` | The past opponent's value on disagreement |
+| [Your side's past agent](#setting-information-past-negotiations-self-agent) | `information.past_negotiations.self_agent` | Who negotiated for the participant's side in the past negotiations |
+| [Opponent's past agent](#setting-information-past-negotiations-opponent-agent) | `information.past_negotiations.opponent_agent` | Who negotiated for the opponent in the past negotiations |
+| [Keep in a record](#setting-information-past-negotiations-keep) | `information.past_negotiations.keep` | The whole negotiation with its text, or only the offers |
+| [Related Negotiations tool](#setting-information-past-negotiations-tool) | `information.past_negotiations.tool` | Who gets the tool that explores the past negotiations |
+| [Opponent in the tool](#setting-information-past-negotiations-tool-opponent) | `information.past_negotiations.tool_opponent` | Show participants the opponent's side in Related Negotiations |
 | [Opponent's past preferences](#setting-information-past-negotiations-opponent-preferences) | `information.past_negotiations.opponent_preferences` | Past preferences for the opponent's side only |
 | [How different is similar](#setting-information-past-negotiations-noise) | `information.past_negotiations.noise` | How far similar preferences move |
 | [Give every record to both](#setting-information-past-negotiations-shared) | `information.past_negotiations.shared` | Both get every past negotiation |
@@ -356,7 +365,9 @@ More: [Information](information.md).
 |---|---|
 | `same` | the same preferences as this one |
 | `similar` | preferences close to these (the default) |
-| `different` | unrelated preferences |
+| `any` | unrelated preferences (`different` is an old name) |
+
+Your side and the opponent can differ: see *Your side's past preferences* and *Opponent's past preferences*.
 
 More: [Information](information.md).
 
@@ -416,11 +427,90 @@ Any of `send`, `accept` and `end`: the Assistant points at the button instead of
 
 More: [Information](information.md#decisions-only-the-human-makes).
 
+### Simulated past negotiations {#setting-information-past-negotiations-enabled}
+
+`information.past_negotiations.enabled`: *The on/off switch of past negotiations, in general, for a project or for a study*
+
+Yes: every scenario comes with past negotiations — its own `_past_negotiations.yaml` when it has one,
+else simulated ones (10, unless **Past negotiations** says how many). No: none at all, whatever the
+count. Empty: the count decides (0, the default, is none). Who holds them is set by **Participant's
+share**; the Assistant reads its records through its functions, and admins explore them with the
+Related Negotiations tool.
+
+More: [Information](information.md#past-negotiations).
+
+### Your side's past preferences {#setting-information-past-negotiations-self-preferences}
+
+`information.past_negotiations.self_preferences`: *How the past party in the participant's role relates to the participant*
+
+`same`, `similar` or `any`; empty: as Past preferences.
+
+More: [Information](information.md#past-negotiations).
+
+### Your side's past value on disagreement {#setting-information-past-negotiations-self-reserved}
+
+`information.past_negotiations.self_reserved`: *The past party's value on disagreement in the participant's role*
+
+`same`, `similar` or `any` (anywhere in the lower 60% of its range); empty: `same` with the same preferences, else `similar`.
+
+More: [Information](information.md#past-negotiations).
+
+### Opponent's past value on disagreement {#setting-information-past-negotiations-opponent-reserved}
+
+`information.past_negotiations.opponent_reserved`: *The past opponent's value on disagreement*
+
+`same`, `similar` or `any`; empty: `same` with the same preferences, else `similar`.
+
+More: [Information](information.md#past-negotiations).
+
+### Your side's past agent {#setting-information-past-negotiations-self-agent}
+
+`information.past_negotiations.self_agent`: *Who negotiated for the participant's side in the past negotiations*
+
+`same`: one agent for every record (`agent`, else one chosen at random from `agents`); `variable`:
+one of `agents` per record (empty: the standard negotiators); `runtime`: the participant's Assistant
+on autopilot (or the autopilot's negotiator), played when the negotiation starts.
+
+More: [Information](information.md#past-negotiations).
+
+### Opponent's past agent {#setting-information-past-negotiations-opponent-agent}
+
+`information.past_negotiations.opponent_agent`: *Who negotiated for the opponent in the past negotiations*
+
+`same`, `variable` (see Your side's past agent) or `runtime`: the opponent the participant faces,
+played when the negotiation starts (a person or a self-hosted opponent cannot: the agent then varies).
+
+More: [Information](information.md#past-negotiations).
+
+### Keep in a record {#setting-information-past-negotiations-keep}
+
+`information.past_negotiations.keep`: *The whole negotiation with its text, or only the offers*
+
+`full` (the default): every message with its text; `offers`: only the offers exchanged.
+
+More: [Information](information.md#past-negotiations).
+
+### Related Negotiations tool {#setting-information-past-negotiations-tool}
+
+`information.past_negotiations.tool`: *Who gets the tool that explores the past negotiations*
+
+`admins` (the default) or `everyone`. Admins see every record with both sides; a participant sees the records they hold, without the opponent's utilities and values on disagreement unless **Opponent in the tool** is on.
+
+More: [Information](information.md#the-related-negotiations-tool).
+
+### Opponent in the tool {#setting-information-past-negotiations-tool-opponent}
+
+`information.past_negotiations.tool_opponent`: *Show participants the opponent's side in Related Negotiations*
+
+No (the default): participants see what offers were worth to their side, the options offered and how alike their side's preferences were. Yes: also the opponent's utilities, values on disagreement and the 2D plot. The Assistant never sees them.
+
+More: [Information](information.md#the-related-negotiations-tool).
+
 ### Opponent's past preferences {#setting-information-past-negotiations-opponent-preferences}
 
 `information.past_negotiations.opponent_preferences`: *Past preferences for the opponent's side only*
 
-`similar`, `same` or `different`; empty: as Past preferences.
+`similar`, `same` or `any`; empty: as Past preferences.
 
 More: [Information](information.md#past-negotiations).
 
