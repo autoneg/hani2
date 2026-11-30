@@ -283,7 +283,8 @@ def test_claude_code_options_lock_it_down(hani2_home, fakes, fake_sdk):
                           tools, lambda n, a: seen.append((n, a)) or {"ok": True}, {"max_turns": 3, "timeout": 30})
     assert r.text == "claude says ok" and seen == [("get_offer", {"text": "hi"})] and r.cost_usd == 0.002
     # input in OpenAI's sense (every input token, 4 + 10 + 3), the cache reads apart
-    assert r.usage == {"input_tokens": 17, "output_tokens": 2, "cache_read_input_tokens": 10}
+    assert r.usage == {"input_tokens": 17, "output_tokens": 2, "cache_read_input_tokens": 10,
+                       "cache_creation_input_tokens": 3}
     o = fake_sdk["options"]
     assert o.tools == [] and o.setting_sources == [] and o.strict_mcp_config is True
     assert o.permission_mode == "dontAsk" and o.allowed_tools == ["mcp__hani2__get_offer"]

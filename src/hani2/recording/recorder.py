@@ -573,7 +573,8 @@ def usage_of(u: Any) -> dict:
     ``completion_tokens`` (output), ``total_tokens``, and, when the provider reports them,
     ``cached_tokens`` (input read from the provider's prompt cache, ``prompt_tokens_details.cached_tokens``
     or Anthropic's ``cache_read_input_tokens``) and ``reasoning_tokens`` (hidden reasoning, part of the
-    output: ``completion_tokens_details.reasoning_tokens``)."""
+    output: ``completion_tokens_details.reasoning_tokens``) and ``cache_write_tokens`` (input written to the
+    cache, Anthropic's ``cache_creation_input_tokens``). A field that cannot be read is left out, never raised."""
     out: dict[str, int] = {}
     if u is None:
         return out
@@ -590,6 +591,7 @@ def usage_of(u: Any) -> dict:
     cached = _field(_field(u, "prompt_tokens_details"), "cached_tokens")
     put("cached_tokens", cached if cached is not None else _field(u, "cache_read_input_tokens"))
     put("reasoning_tokens", _field(_field(u, "completion_tokens_details"), "reasoning_tokens"))
+    put("cache_write_tokens", _field(u, "cache_creation_input_tokens"))
     return out
 
 

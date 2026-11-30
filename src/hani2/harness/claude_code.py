@@ -241,10 +241,10 @@ class ClaudeCode(HarnessAdapter):
                         # Anthropic's input_tokens leaves out the cache reads and writes; count them as input
                         # (OpenAI's convention) and keep the reads apart as the cached part
                         cache_read = int(u.get("cache_read_input_tokens") or 0)
-                        reply.usage = {"input_tokens": int(u.get("input_tokens") or 0) + cache_read
-                                       + int(u.get("cache_creation_input_tokens") or 0),
+                        cache_write = int(u.get("cache_creation_input_tokens") or 0)
+                        reply.usage = {"input_tokens": int(u.get("input_tokens") or 0) + cache_read + cache_write,
                                        "output_tokens": int(u.get("output_tokens") or 0),
-                                       "cache_read_input_tokens": cache_read}
+                                       "cache_read_input_tokens": cache_read, "cache_creation_input_tokens": cache_write}
                         reply.cost_usd = m.total_cost_usd
                         reply.meta["turns"] = m.num_turns
                         if isinstance(m.result, str) and m.result.strip():

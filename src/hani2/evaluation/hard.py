@@ -372,6 +372,32 @@ def length(ctx: EvalContext, options: dict) -> dict:
     )
 
 
+#: the per-role token columns of llm_usage: (suffix, title, usage key, overall column it mirrors)
+_ROLE_TOKENS = (("tokens", "tokens", None, "llm_tokens"),
+                ("input_tokens", "input tokens", "prompt_tokens", "llm_input_tokens"),
+                ("output_tokens", "output tokens", "completion_tokens", "llm_output_tokens"),
+                ("cached_input_tokens", "cached input tokens", "cached_tokens", "llm_cached_input_tokens"),
+                ("reasoning_tokens", "reasoning tokens", "reasoning_tokens", "llm_reasoning_tokens"),
+                ("cache_write_tokens", "cache-write tokens", "cache_write_tokens", "llm_cache_write_tokens"))
+_ROLE_SYMBOL = {"tokens": r"\tau", "input_tokens": r"\text{in}", "output_tokens": r"\text{out}",
+                "cached_input_tokens": r"\text{cache}", "reasoning_tokens": r"\text{reason}",
+                "cache_write_tokens": r"\text{write}"}
+
+
+def _role_llm_columns(prefix: str, who: str, sym: str, long: str) -> list:
+    cols = [C(f"{prefix}_llm_calls", f"{who} LLM calls", f"Calls made by {long}", formula=rf"\lvert {sym} \rvert",
+              range="count", details=f"""
+Calls made by {long}. 0 when it does not use a language model.
+""")]
+    for suffix, title, _key, overall in _ROLE_TOKENS:
+        cols.append(C(f"{prefix}_{suffix}", f"{who} {title}", f"{title.capitalize()} of the calls of {long}",
+                      None if suffix == "cached_input_tokens" else False,
+                      formula=rf"\sum_{{c \in {sym}}} {_ROLE_SYMBOL[suffix]}(c)", range="tokens", details=f"""
+The {title} of the calls made by {long} (see `{overall}`). 0 when it does not use a language model.
+"""))
+    return cols
+
+
 @metric("llm_usage", kind="hard", title="LLM usage and cost",
         formula=r"\tau(c) = \text{total\_tokens}(c) \ \text{or}\ \text{in}(c) + \text{out}(c)",
         details=r"""
@@ -386,7 +412,9 @@ the system prompt, the conversation and the function schemas), **output tokens**
 (`completion_tokens`: everything it generated, including hidden reasoning), the **cached input tokens**
 $\text{cache}(c) \leq \text{in}(c)$ read from the provider's prompt cache (`prompt_tokens_details.cached_tokens`,
 Anthropic's `cache_read_input_tokens`; usually billed at a fraction of the price) and the **reasoning
-tokens** $\text{reason}(c) \leq \text{out}(c)$ (`completion_tokens_details.reasoning_tokens`). Input and
+tokens** $\text{reason}(c) \leq \text{out}(c)$ (`completion_tokens_details.reasoning_tokens`), and the
+**cache-write tokens** $\text{write}(c) \leq \text{in}(c)$ stored in the cache for later calls (Anthropic's
+`cache_creation_input_tokens`). Input and
 output are reported apart because they are priced apart (output costs 3–8× more) and grow differently:
 input grows with the conversation, output with what the model writes.
 
@@ -437,6 +465,21 @@ and a larger share of them only means the same input cost less.
 The part of the output tokens a reasoning model spent thinking before it answered. 0 for models that do
 not reason or providers that do not report it.
 """),
+    C("llm_cache_write_tokens", "LLM cache-write tokens", "Input tokens written to the provider's prompt cache", False,
+      formula=r"\sum_{c \in L} \text{write}(c)", range="tokens",
+      details=r"""
+The part of the input tokens the provider wrote to its prompt cache so later calls can read them
+(Anthropic's `cache_creation_input_tokens`; usually billed above the normal input price). 0 when the
+provider has no cache, caches on its own without reporting it (OpenAI) or does not report it.
+"""),
+    C("llm_output_tps", "LLM output tokens per second", "Output tokens generated per second of call time", True,
+      formula=r"\frac{1}{\lvert L^{+} \rvert} \sum_{c \in L^{+}} \frac{\text{out}(c)}{\text{latency}(c)}, "
+              r"\qquad L^{+} = \{c \in L : \text{out}(c) > 0,\ \text{latency}(c) > 0\}",
+      range="tokens per second",
+      details=r"""
+The mean end-to-end output throughput of a call: its output tokens over the whole time it took, so the
+time to the first token (the input being read) is included. Empty without a call that reported both.
+"""),
     C("llm_cost_usd", "LLM cost (USD)", "Estimated cost of every call (when the provider's price is known)", False,
       formula=r"\sum_{c \in L,\ \text{cost}(c)\ \text{known}} \text{cost}(c)", range="US dollars",
       details=r"""
@@ -455,82 +498,55 @@ calls (not 0, which would score as the best latency).
       details=r"""
 The share of calls that raised an error. Empty without calls (not 0, which would score as the best).
 """),
-    C("support_llm_calls", "Assistant LLM calls", "Calls made by the Assistant", formula=r"\lvert L_a \rvert",
-      range="count",
-      details=r"""
-Calls made by the Assistant, including the autopilot. 0 for an Assistant that does not use a language model.
-"""),
-    C("support_tokens", "Assistant tokens", "Tokens used by the Assistant", False,
-      formula=r"\sum_{c \in L_a} \tau(c)", range="tokens",
-      details=r"""
-Tokens used by the Assistant and the autopilot (see `llm_tokens`).
-"""),
-    C("support_input_tokens", "Assistant input tokens", "Input tokens of the Assistant's calls", False,
-      formula=r"\sum_{c \in L_a} \text{in}(c)", range="tokens",
-      details=r"""
-Input tokens of the Assistant and the autopilot (see `llm_input_tokens`).
-"""),
-    C("support_output_tokens", "Assistant output tokens", "Output tokens of the Assistant's calls", False,
-      formula=r"\sum_{c \in L_a} \text{out}(c)", range="tokens",
-      details=r"""
-Output tokens of the Assistant and the autopilot (see `llm_output_tokens`).
-"""),
-    C("opponent_llm_calls", "Opponent LLM calls", "Calls made by the opponent", formula=r"\lvert L_o \rvert",
-      range="count",
-      details=r"""
-Calls made by the Opponent (an LLM-based opponent agent). 0 for an opponent that does not use a language model.
-"""),
-    C("opponent_tokens", "Opponent tokens", "Tokens used by the opponent", False,
-      formula=r"\sum_{c \in L_o} \tau(c)", range="tokens",
-      details=r"""
-Tokens used by the Opponent (see `llm_tokens`).
-"""),
-    C("opponent_input_tokens", "Opponent input tokens", "Input tokens of the opponent's calls", False,
-      formula=r"\sum_{c \in L_o} \text{in}(c)", range="tokens",
-      details=r"""
-Input tokens of the Opponent (see `llm_input_tokens`).
-"""),
-    C("opponent_output_tokens", "Opponent output tokens", "Output tokens of the opponent's calls", False,
-      formula=r"\sum_{c \in L_o} \text{out}(c)", range="tokens",
-      details=r"""
-Output tokens of the Opponent (see `llm_output_tokens`).
-"""),
+    *_role_llm_columns("support", "Assistant", "L_a", "the Assistant and the autopilot"),
+    *_role_llm_columns("opponent", "Opponent", "L_o", "the Opponent (an LLM-based opponent agent)"),
 ])
 def llm_usage(ctx: EvalContext, options: dict) -> dict:
-    """Language-model calls, tokens (total, input, output, cached, reasoning), cost and latency, overall and per role.
-    Every count, token and cost column is 0 for a role (or a session) without calls."""
-    calls = ctx.llm_calls
+    """Language-model calls, tokens (total, input, output, cached, reasoning, cache writes), cost, latency and
+    throughput, overall and per role. Every count, token and cost column is 0 for a role (or a session) without
+    calls. A malformed call record never fails the metric: what cannot be read counts 0 (or stays unknown)."""
+    calls = [c for c in (ctx.llm_calls or []) if isinstance(c, dict)]
 
-    def count(u: dict, key: str) -> int:
-        v = num(u.get(key))
-        return int(v) if v else 0
+    def usage(c) -> dict:
+        u = c.get("usage")
+        return u if isinstance(u, dict) else {}
+
+    def count(c, key: str) -> int:
+        v = num(usage(c).get(key))
+        return int(v) if v and v > 0 else 0
 
     def tok(c) -> int:
-        u = c.get("usage") or {}
-        return count(u, "total_tokens") or (count(u, "prompt_tokens") + count(u, "completion_tokens"))
+        return count(c, "total_tokens") or (count(c, "prompt_tokens") + count(c, "completion_tokens"))
 
     def tsum(cs, key: str | None = None) -> int:
-        return int(sum(tok(c) if key is None else count(c.get("usage") or {}, key) for c in cs))
+        return int(sum(tok(c) if key is None else count(c, key) for c in cs))
 
-    costs = [num(c.get("cost")) for c in calls]
-    costs = [c for c in costs if c is not None]
-    sup = [c for c in calls if c.get("role") in ("support", "autopilot")]
-    opp = [c for c in calls if c.get("role") == "opponent"]
-    by_role = Counter(c.get("role") for c in calls)
-    by_model = Counter(c.get("model") for c in calls)
-    return dict(
+    def tps(c) -> float | None:
+        lat = num(c.get("latency"))
+        out = count(c, "completion_tokens")
+        return out / lat if out and lat and lat > 0 else None
+
+    costs = [x for x in (num(c.get("cost")) for c in calls) if x is not None]
+    errors = sum(1 for c in calls if c.get("error"))
+    row = dict(
         llm_calls=len(calls), llm_tokens=tsum(calls),
         llm_input_tokens=tsum(calls, "prompt_tokens"), llm_output_tokens=tsum(calls, "completion_tokens"),
         llm_cached_input_tokens=tsum(calls, "cached_tokens"), llm_reasoning_tokens=tsum(calls, "reasoning_tokens"),
+        llm_cache_write_tokens=tsum(calls, "cache_write_tokens"),
+        llm_output_tps=mean([tps(c) for c in calls]),
         llm_cost_usd=float(sum(costs)) if costs else (0.0 if not calls else None),
         llm_latency_mean=mean([c.get("latency") for c in calls]),
-        llm_error_rate=(sum(1 for c in calls if c.get("error")) / len(calls)) if calls else None,
-        support_llm_calls=len(sup), support_tokens=tsum(sup),
-        support_input_tokens=tsum(sup, "prompt_tokens"), support_output_tokens=tsum(sup, "completion_tokens"),
-        opponent_llm_calls=len(opp), opponent_tokens=tsum(opp),
-        opponent_input_tokens=tsum(opp, "prompt_tokens"), opponent_output_tokens=tsum(opp, "completion_tokens"),
-        _details=dict(by_role=dict(by_role), by_model=dict(by_model)),
+        llm_error_rate=errors / len(calls) if calls else None,
     )
+    roles = {"support": ("support", "autopilot"), "opponent": ("opponent",)}
+    for prefix, names in roles.items():
+        cs = [c for c in calls if c.get("role") in names]
+        row[f"{prefix}_llm_calls"] = len(cs)
+        for suffix, _title, key, _overall in _ROLE_TOKENS:
+            row[f"{prefix}_{suffix}"] = tsum(cs, key)
+    row["_details"] = dict(by_role=dict(Counter(str(c.get("role")) for c in calls)),
+                           by_model=dict(Counter(str(c.get("model")) for c in calls)))
+    return row
 
 
 # --------------------------------------------------------------------------- #

@@ -587,8 +587,9 @@ Turns of the trace (both sides) that carried a text message, with or without an 
 
 *hard*
 
-Language-model calls, tokens (total, input, output, cached, reasoning), cost and latency, overall and per role.
-Every count, token and cost column is 0 for a role (or a session) without calls.
+Language-model calls, tokens (total, input, output, cached, reasoning, cache writes), cost, latency and
+throughput, overall and per role. Every count, token and cost column is 0 for a role (or a session) without
+calls. A malformed call record never fails the metric: what cannot be read counts 0 (or stays unknown).
 
 $$
 \tau(c) = \text{total\_tokens}(c) \ \text{or}\ \text{in}(c) + \text{out}(c)
@@ -605,7 +606,9 @@ the system prompt, the conversation and the function schemas), **output tokens**
 (`completion_tokens`: everything it generated, including hidden reasoning), the **cached input tokens**
 $\text{cache}(c) \leq \text{in}(c)$ read from the provider's prompt cache (`prompt_tokens_details.cached_tokens`,
 Anthropic's `cache_read_input_tokens`; usually billed at a fraction of the price) and the **reasoning
-tokens** $\text{reason}(c) \leq \text{out}(c)$ (`completion_tokens_details.reasoning_tokens`). Input and
+tokens** $\text{reason}(c) \leq \text{out}(c)$ (`completion_tokens_details.reasoning_tokens`), and the
+**cache-write tokens** $\text{write}(c) \leq \text{in}(c)$ stored in the cache for later calls (Anthropic's
+`cache_creation_input_tokens`). Input and
 output are reported apart because they are priced apart (output costs 3–8× more) and grow differently:
 input grows with the conversation, output with what the model writes.
 
@@ -698,6 +701,33 @@ $$
 The part of the output tokens a reasoning model spent thinking before it answered. 0 for models that do
 not reason or providers that do not report it.
 
+#### `llm_cache_write_tokens` — LLM cache-write tokens
+
+*Input tokens written to the provider's prompt cache*
+
+**Range:** tokens · **Direction:** lower is better
+
+$$
+\sum_{c \in L} \text{write}(c)
+$$
+
+The part of the input tokens the provider wrote to its prompt cache so later calls can read them
+(Anthropic's `cache_creation_input_tokens`; usually billed above the normal input price). 0 when the
+provider has no cache, caches on its own without reporting it (OpenAI) or does not report it.
+
+#### `llm_output_tps` — LLM output tokens per second
+
+*Output tokens generated per second of call time*
+
+**Range:** tokens per second · **Direction:** higher is better
+
+$$
+\frac{1}{\lvert L^{+} \rvert} \sum_{c \in L^{+}} \frac{\text{out}(c)}{\text{latency}(c)}, \qquad L^{+} = \{c \in L : \text{out}(c) > 0,\ \text{latency}(c) > 0\}
+$$
+
+The mean end-to-end output throughput of a call: its output tokens over the whole time it took, so the
+time to the first token (the input being read) is included. Empty without a call that reported both.
+
 #### `llm_cost_usd` — LLM cost (USD)
 
 *Estimated cost of every call (when the provider's price is known)*
@@ -738,7 +768,7 @@ The share of calls that raised an error. Empty without calls (not 0, which would
 
 #### `support_llm_calls` — Assistant LLM calls
 
-*Calls made by the Assistant*
+*Calls made by the Assistant and the autopilot*
 
 **Range:** count · **Direction:** no better direction
 
@@ -746,11 +776,11 @@ $$
 \lvert L_a \rvert
 $$
 
-Calls made by the Assistant, including the autopilot. 0 for an Assistant that does not use a language model.
+Calls made by the Assistant and the autopilot. 0 when it does not use a language model.
 
 #### `support_tokens` — Assistant tokens
 
-*Tokens used by the Assistant*
+*Tokens of the calls of the Assistant and the autopilot*
 
 **Range:** tokens · **Direction:** lower is better
 
@@ -758,11 +788,11 @@ $$
 \sum_{c \in L_a} \tau(c)
 $$
 
-Tokens used by the Assistant and the autopilot (see `llm_tokens`).
+The tokens of the calls made by the Assistant and the autopilot (see `llm_tokens`). 0 when it does not use a language model.
 
 #### `support_input_tokens` — Assistant input tokens
 
-*Input tokens of the Assistant's calls*
+*Input tokens of the calls of the Assistant and the autopilot*
 
 **Range:** tokens · **Direction:** lower is better
 
@@ -770,11 +800,11 @@ $$
 \sum_{c \in L_a} \text{in}(c)
 $$
 
-Input tokens of the Assistant and the autopilot (see `llm_input_tokens`).
+The input tokens of the calls made by the Assistant and the autopilot (see `llm_input_tokens`). 0 when it does not use a language model.
 
 #### `support_output_tokens` — Assistant output tokens
 
-*Output tokens of the Assistant's calls*
+*Output tokens of the calls of the Assistant and the autopilot*
 
 **Range:** tokens · **Direction:** lower is better
 
@@ -782,11 +812,47 @@ $$
 \sum_{c \in L_a} \text{out}(c)
 $$
 
-Output tokens of the Assistant and the autopilot (see `llm_output_tokens`).
+The output tokens of the calls made by the Assistant and the autopilot (see `llm_output_tokens`). 0 when it does not use a language model.
+
+#### `support_cached_input_tokens` — Assistant cached input tokens
+
+*Cached input tokens of the calls of the Assistant and the autopilot*
+
+**Range:** tokens · **Direction:** no better direction
+
+$$
+\sum_{c \in L_a} \text{cache}(c)
+$$
+
+The cached input tokens of the calls made by the Assistant and the autopilot (see `llm_cached_input_tokens`). 0 when it does not use a language model.
+
+#### `support_reasoning_tokens` — Assistant reasoning tokens
+
+*Reasoning tokens of the calls of the Assistant and the autopilot*
+
+**Range:** tokens · **Direction:** lower is better
+
+$$
+\sum_{c \in L_a} \text{reason}(c)
+$$
+
+The reasoning tokens of the calls made by the Assistant and the autopilot (see `llm_reasoning_tokens`). 0 when it does not use a language model.
+
+#### `support_cache_write_tokens` — Assistant cache-write tokens
+
+*Cache-write tokens of the calls of the Assistant and the autopilot*
+
+**Range:** tokens · **Direction:** lower is better
+
+$$
+\sum_{c \in L_a} \text{write}(c)
+$$
+
+The cache-write tokens of the calls made by the Assistant and the autopilot (see `llm_cache_write_tokens`). 0 when it does not use a language model.
 
 #### `opponent_llm_calls` — Opponent LLM calls
 
-*Calls made by the opponent*
+*Calls made by the Opponent (an LLM-based opponent agent)*
 
 **Range:** count · **Direction:** no better direction
 
@@ -794,11 +860,11 @@ $$
 \lvert L_o \rvert
 $$
 
-Calls made by the Opponent (an LLM-based opponent agent). 0 for an opponent that does not use a language model.
+Calls made by the Opponent (an LLM-based opponent agent). 0 when it does not use a language model.
 
 #### `opponent_tokens` — Opponent tokens
 
-*Tokens used by the opponent*
+*Tokens of the calls of the Opponent (an LLM-based opponent agent)*
 
 **Range:** tokens · **Direction:** lower is better
 
@@ -806,11 +872,11 @@ $$
 \sum_{c \in L_o} \tau(c)
 $$
 
-Tokens used by the Opponent (see `llm_tokens`).
+The tokens of the calls made by the Opponent (an LLM-based opponent agent) (see `llm_tokens`). 0 when it does not use a language model.
 
 #### `opponent_input_tokens` — Opponent input tokens
 
-*Input tokens of the opponent's calls*
+*Input tokens of the calls of the Opponent (an LLM-based opponent agent)*
 
 **Range:** tokens · **Direction:** lower is better
 
@@ -818,11 +884,11 @@ $$
 \sum_{c \in L_o} \text{in}(c)
 $$
 
-Input tokens of the Opponent (see `llm_input_tokens`).
+The input tokens of the calls made by the Opponent (an LLM-based opponent agent) (see `llm_input_tokens`). 0 when it does not use a language model.
 
 #### `opponent_output_tokens` — Opponent output tokens
 
-*Output tokens of the opponent's calls*
+*Output tokens of the calls of the Opponent (an LLM-based opponent agent)*
 
 **Range:** tokens · **Direction:** lower is better
 
@@ -830,7 +896,43 @@ $$
 \sum_{c \in L_o} \text{out}(c)
 $$
 
-Output tokens of the Opponent (see `llm_output_tokens`).
+The output tokens of the calls made by the Opponent (an LLM-based opponent agent) (see `llm_output_tokens`). 0 when it does not use a language model.
+
+#### `opponent_cached_input_tokens` — Opponent cached input tokens
+
+*Cached input tokens of the calls of the Opponent (an LLM-based opponent agent)*
+
+**Range:** tokens · **Direction:** no better direction
+
+$$
+\sum_{c \in L_o} \text{cache}(c)
+$$
+
+The cached input tokens of the calls made by the Opponent (an LLM-based opponent agent) (see `llm_cached_input_tokens`). 0 when it does not use a language model.
+
+#### `opponent_reasoning_tokens` — Opponent reasoning tokens
+
+*Reasoning tokens of the calls of the Opponent (an LLM-based opponent agent)*
+
+**Range:** tokens · **Direction:** lower is better
+
+$$
+\sum_{c \in L_o} \text{reason}(c)
+$$
+
+The reasoning tokens of the calls made by the Opponent (an LLM-based opponent agent) (see `llm_reasoning_tokens`). 0 when it does not use a language model.
+
+#### `opponent_cache_write_tokens` — Opponent cache-write tokens
+
+*Cache-write tokens of the calls of the Opponent (an LLM-based opponent agent)*
+
+**Range:** tokens · **Direction:** lower is better
+
+$$
+\sum_{c \in L_o} \text{write}(c)
+$$
+
+The cache-write tokens of the calls made by the Opponent (an LLM-based opponent agent) (see `llm_cache_write_tokens`). 0 when it does not use a language model.
 
 ### `dynamics` — Negotiation dynamics
 

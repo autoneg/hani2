@@ -12,6 +12,11 @@ on every column of its role. A session without any call now has a cost of 0 rath
 latency and error rate stay empty. Cached evaluation rows are recomputed once (the judge's values are
 kept). The Claude Code harness now counts cache reads and writes as input tokens, and Claude Code and
 Codex report the cached part.
+Also new: `llm_cache_write_tokens` (input written to the prompt cache, billed differently),
+`llm_output_tps` (output tokens per second of call time), and cached, reasoning and cache-write
+tokens for each role. A metric that cannot be evaluated for a negotiation never fails the
+evaluation: its columns are left empty and the other metrics are computed. Malformed call records
+count 0.
 
 **Simulated past negotiations** give the Assistant knowledge the human lacks.
 

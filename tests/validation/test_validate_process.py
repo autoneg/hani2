@@ -126,22 +126,27 @@ def test_llm_usage_mixed_roles():
             _llm("autopilot", "m1", {"total_tokens": 10}, None, 2.0),
             # a reasoning model: 60 of its 100 output tokens were reasoning
             _llm("opponent", "m2", {"prompt_tokens": 200, "completion_tokens": 100, "total_tokens": 300,
-                                    "reasoning_tokens": 60}, 0.05, 4.0),
+                                    "reasoning_tokens": 60, "cache_write_tokens": 150}, 0.05, 4.0),
             # a failed call: no usage, no cost, no latency
             _llm("opponent", "m2", {}, None, None, error="boom"),
             _llm("judge", "m3", {"total_tokens": 7}, 0.005, 1.5),
             {"t": 9, "k": "end"}]
     # calls = 6.  tokens = 100 + 50 + 10 + 300 + 0 + 7 = 467.  cost = .01 + .02 + .05 + .005 = .085 (known only).
     # input = 60 + 30 + 0 + 200 + 0 + 0 = 290.  output = 30 + 20 + 0 + 100 + 0 + 0 = 150.  cached = 40.  reasoning = 60.
+    # cache writes = 150.  output tokens per second over calls with output and latency: 30/1, 20/3, 100/4
+    # -> (30 + 6.667 + 25) / 3 = 20.556.
     # latency mean over the 5 known = (1 + 3 + 2 + 4 + 1.5) / 5 = 2.3.  error rate = 1 / 6.
     # Assistant = support + autopilot: 3 calls, 100 + 50 + 10 = 160 tokens, input 60 + 30 = 90, output 30 + 20 = 50.
     # Opponent: 2 calls, 300 tokens, input 200, output 100.
     expected = {"llm_calls": 6, "llm_tokens": 467, "llm_input_tokens": 290, "llm_output_tokens": 150,
-                "llm_cached_input_tokens": 40, "llm_reasoning_tokens": 60, "llm_cost_usd": 0.085,
+                "llm_cached_input_tokens": 40, "llm_reasoning_tokens": 60, "llm_cache_write_tokens": 150,
+                "llm_output_tps": (30 + 20 / 3 + 25) / 3, "llm_cost_usd": 0.085,
                 "llm_latency_mean": 2.3, "llm_error_rate": 1 / 6,
                 "support_llm_calls": 3, "support_tokens": 160, "support_input_tokens": 90, "support_output_tokens": 50,
+                "support_cached_input_tokens": 40, "support_reasoning_tokens": 0, "support_cache_write_tokens": 0,
                 "opponent_llm_calls": 2, "opponent_tokens": 300, "opponent_input_tokens": 200,
-                "opponent_output_tokens": 100}
+                "opponent_output_tokens": 100, "opponent_cached_input_tokens": 0, "opponent_reasoning_tokens": 60,
+                "opponent_cache_write_tokens": 150}
     out = evaluate_recording(Recording.from_records(recs), ["llm_usage"])
     assert not out["errors"]
     for k, v in expected.items():
@@ -149,9 +154,12 @@ def test_llm_usage_mixed_roles():
 
 
 LLM_USAGE_COLUMNS = ("llm_calls", "llm_tokens", "llm_input_tokens", "llm_output_tokens", "llm_cached_input_tokens",
-                     "llm_reasoning_tokens", "llm_cost_usd", "llm_latency_mean", "llm_error_rate",
-                     "support_llm_calls", "support_tokens", "support_input_tokens", "support_output_tokens",
-                     "opponent_llm_calls", "opponent_tokens", "opponent_input_tokens", "opponent_output_tokens")
+                     "llm_reasoning_tokens", "llm_cache_write_tokens", "llm_output_tps", "llm_cost_usd",
+                     "llm_latency_mean", "llm_error_rate",
+                     *(f"{r}_{s}" for r in ("support", "opponent")
+                       for s in ("llm_calls", "tokens", "input_tokens", "output_tokens", "cached_input_tokens",
+                                 "reasoning_tokens", "cache_write_tokens")))
+NOT_COSTS = ("llm_latency_mean", "llm_error_rate", "llm_output_tps")  # empty, not 0, without calls
 
 
 def test_llm_usage_no_calls():
@@ -159,7 +167,7 @@ def test_llm_usage_no_calls():
     # undefined (empty), since 0 would score as the best value.
     row = _ev([_hdr(), {"t": 1, "k": "end"}], ["llm_usage"])
     for k in LLM_USAGE_COLUMNS:
-        if k in ("llm_latency_mean", "llm_error_rate"):
+        if k in NOT_COSTS:
             assert row.get(k) is None, k
         else:
             assert row[k] == 0, k
@@ -176,6 +184,38 @@ def test_llm_usage_a_role_without_a_model_scores_zero():
     assert row["llm_cost_usd"] is None  # a call without a known price: unknown, not free
 
 
+def test_llm_usage_never_fails_on_malformed_records():
+    # garbage in a call record: the bad fields count 0 (or stay unknown); the metric still evaluates
+    recs = [_hdr(), {"t": 1, "k": "start", "human_index": 0},
+            {"t": 2, "k": "llm", "role": "support", "model": None, "usage": "not a dict", "cost": "free",
+             "latency": "slow"},
+            {"t": 3, "k": "llm", "role": "opponent", "usage": {"prompt_tokens": "12", "completion_tokens": None,
+                                                               "total_tokens": float("nan"), "cached_tokens": -5}},
+            _llm("support", "m1", {"prompt_tokens": 10, "completion_tokens": 5}, None, 0.0),  # zero latency
+            {"t": 9, "k": "end"}]
+    out = evaluate_recording(Recording.from_records(recs), ["llm_usage"])
+    assert not out["errors"]
+    row = out["row"]
+    assert row["llm_calls"] == 3 and row["llm_input_tokens"] == 22 and row["llm_output_tokens"] == 5
+    assert row["opponent_tokens"] == 12 and row["opponent_cached_input_tokens"] == 0
+    assert row["llm_cost_usd"] is None and row["llm_output_tps"] is None and row["llm_latency_mean"] == 0.0
+
+
+def test_a_metric_that_cannot_be_evaluated_leaves_its_columns_empty(monkeypatch):
+    # a metric that raises does not fail the evaluation: the others are computed, its columns are empty
+    from hani2.evaluation import hard
+    from hani2.evaluation.base import REGISTRY
+
+    def boom(ctx, options):
+        raise RuntimeError("cannot evaluate")
+
+    monkeypatch.setattr(REGISTRY["llm_usage"], "fn", boom)
+    out = evaluate_recording(Recording.from_records([_hdr(), {"t": 1, "k": "end"}]), ["llm_usage", "length"])
+    assert "llm_usage" in out["errors"] and "length" not in out["errors"]
+    assert all(k in out["row"] and out["row"][k] is None for k in LLM_USAGE_COLUMNS)
+    assert hard  # imported so the registry is filled
+
+
 def test_usage_of_reads_every_providers_shape():
     from types import SimpleNamespace as NS
 
@@ -189,7 +229,10 @@ def test_usage_of_reads_every_providers_shape():
     # Anthropic's cache field, as a dict; no details
     assert usage_of({"prompt_tokens": 10, "completion_tokens": 5, "cache_read_input_tokens": 8}) == \
         {"prompt_tokens": 10, "completion_tokens": 5, "cached_tokens": 8}
+    assert usage_of({"prompt_tokens": 10, "cache_creation_input_tokens": 6}) == {"prompt_tokens": 10,
+                                                                                 "cache_write_tokens": 6}
     assert usage_of(None) == {} and usage_of(NS(prompt_tokens=None, prompt_tokens_details=None)) == {}
+    assert usage_of({"prompt_tokens": "lots", "completion_tokens": True}) == {}  # unreadable: left out
 
 
 # =========================================================================== #

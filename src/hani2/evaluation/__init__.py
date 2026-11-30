@@ -227,9 +227,11 @@ def evaluate_recording(rec: Recording, metrics: Iterable[str] | None = None, *, 
             if d is not None:
                 details[m.name] = d
             row.update({k: _clean(v) for k, v in vals.items()})
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001 - one metric that cannot be evaluated never fails the others
             traceback.print_exc()
             errors[m.name] = f"{type(e).__name__}: {e}"
+            for c in m.columns:  # its columns are empty (unknown), so every row has the same columns
+                row.setdefault(c.name, None)
     if dirty:
         _save_cache(rec, cache)
     return {"row": row, "details": details, "errors": errors}

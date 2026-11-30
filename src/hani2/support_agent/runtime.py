@@ -1670,8 +1670,9 @@ def _harness_response(reply: Any) -> Any:
     u = reply.usage or {}
     usage = {"prompt_tokens": int(u.get("input_tokens", 0)), "completion_tokens": int(u.get("output_tokens", 0)),
              "total_tokens": int(u.get("input_tokens", 0)) + int(u.get("output_tokens", 0))}
-    if u.get("cache_read_input_tokens") is not None:  # already part of input_tokens (see the harnesses)
-        usage["cache_read_input_tokens"] = int(u["cache_read_input_tokens"])
+    for k in ("cache_read_input_tokens", "cache_creation_input_tokens"):  # already part of input_tokens
+        if u.get(k) is not None:
+            usage[k] = int(u[k])
     if u.get("reasoning_tokens") is not None:
         usage["completion_tokens_details"] = {"reasoning_tokens": int(u["reasoning_tokens"])}
     calls = [SimpleNamespace(function=SimpleNamespace(name=c.name, arguments=json.dumps(c.arguments, default=str)))
