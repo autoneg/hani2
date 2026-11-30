@@ -588,7 +588,7 @@ Turns of the trace (both sides) that carried a text message, with or without an 
 *hard*
 
 Language-model calls, tokens (total, input, output, cached, reasoning), cost and latency, overall and per role.
-Every column is 0 for a role (or a session) without calls.
+Every count, token and cost column is 0 for a role (or a session) without calls.
 
 $$
 \tau(c) = \text{total\_tokens}(c) \ \text{or}\ \text{in}(c) + \text{out}(c)
@@ -612,7 +612,8 @@ input grows with the conversation, output with what the model writes.
 $L$ is the set of recorded calls (every role: the Assistant, the autopilot and the Opponent), $L_a$ the
 calls made by the Assistant or the autopilot and $L_o$ those made by the Opponent. A count the provider
 did not report counts 0. **An Assistant or an Opponent that does not use a language model scores 0 on
-every column of its role**, and a session without any call scores 0 on every column.
+every column of its role**, and a session without any call scores 0 on every count, token and cost column
+(latency and error rate stay empty: they are not costs, and 0 would score as the best value).
 
 **Caveats.** Only calls that go through HANI2's language-model service are recorded; an agent calling
 a model on its own is invisible. Token counts depend on the model's tokenizer, so compare them across
@@ -720,7 +721,8 @@ $$
 \frac{1}{\lvert L' \rvert} \sum_{c \in L'} \text{latency}(c), \qquad L' = \{c \in L : \text{latency known}\}
 $$
 
-The mean time a call took. Long latencies make the Assistant or the Opponent feel slow. 0 without calls.
+The mean time a call took. Long latencies make the Assistant or the Opponent feel slow. Empty without
+calls (not 0, which would score as the best latency).
 
 #### `llm_error_rate` — LLM error rate
 
@@ -732,7 +734,7 @@ $$
 \frac{\lvert \{c \in L : c\ \text{failed}\} \rvert}{\lvert L \rvert}
 $$
 
-The share of calls that raised an error. 0 without calls.
+The share of calls that raised an error. Empty without calls (not 0, which would score as the best).
 
 #### `support_llm_calls` — Assistant LLM calls
 

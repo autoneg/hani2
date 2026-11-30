@@ -600,6 +600,16 @@ def test_games_reach_the_board_through_the_cache(hani2_home):
     eval_cache._write_entry(ref, e0["id"], entry)
     rows, info = eval_cache.rows(ref)
     assert info["computed"] == 1 and len(rows) == 4 and any(r.get("ja_overall") == 5.0 for r in rows)
+    # a row cached by older metrics (no new llm_usage columns) is computed again, the judge's values kept
+    entry = eval_cache.read_entry(ref, e0["id"])
+    entry.pop("metrics")
+    entry["row"].pop("llm_input_tokens")
+    eval_cache._write_entry(ref, e0["id"], entry)
+    rows, info = eval_cache.rows(ref)
+    assert info["computed"] == 1
+    again = eval_cache.read_entry(ref, e0["id"])
+    assert again["metrics"] == eval_cache.METRICS_VERSION and again["judged"]["ja_overall"] == 5.0
+    assert again["row"]["llm_input_tokens"] == 0 and again["row"]["opponent_tokens"] == 0  # no LLM in these games
 
 
 def test_cli_show_refresh_and_project_export(hani2_home, tmp_path, monkeypatch):

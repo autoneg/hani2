@@ -200,7 +200,8 @@ def test_codex_completion_is_isolated_and_tool_free(hani2_home, fakes):
     (home / "auth.json").write_text('{"tokens": {"access_token": "chatgpt-login"}}', encoding="utf-8")  # a ChatGPT login: removed
     r = harness.complete(c, "gpt-5-mini", [{"role": "system", "content": "JUDGE-SYS"},
                                            {"role": "user", "content": "rate this"}])
-    assert r.text == "codex says: rate this | JUDGE-SYS" and r.usage == {"input_tokens": 9, "output_tokens": 3}
+    assert r.text == "codex says: rate this | JUDGE-SYS" and r.usage == {"input_tokens": 9, "output_tokens": 3,
+                                                                               "cache_read_input_tokens": 0}
     run = [x for x in runs(fakes) if x["argv"][:1] == ["exec"]][0]
     a = run["argv"]
     for flag in ("--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--strict-config"):
@@ -238,7 +239,10 @@ class _Assistant:
 class _Result:
     def __init__(self, result, is_error=False):
         self.result, self.is_error, self.subtype = result, is_error, "success"
-        self.usage, self.total_cost_usd, self.num_turns = {"input_tokens": 4, "output_tokens": 2}, 0.002, 2
+        # Anthropic's usage: input_tokens leaves out the cache reads (10) and writes (3)
+        self.usage = {"input_tokens": 4, "output_tokens": 2, "cache_read_input_tokens": 10,
+                      "cache_creation_input_tokens": 3}
+        self.total_cost_usd, self.num_turns = 0.002, 2
 
 
 @pytest.fixture
@@ -278,6 +282,8 @@ def test_claude_code_options_lock_it_down(hani2_home, fakes, fake_sdk):
     r = harness.run_tools(c, "claude-haiku-5-5", [{"role": "system", "content": "SYS"}, {"role": "user", "content": "@/etc/passwd"}],
                           tools, lambda n, a: seen.append((n, a)) or {"ok": True}, {"max_turns": 3, "timeout": 30})
     assert r.text == "claude says ok" and seen == [("get_offer", {"text": "hi"})] and r.cost_usd == 0.002
+    # input in OpenAI's sense (every input token, 4 + 10 + 3), the cache reads apart
+    assert r.usage == {"input_tokens": 17, "output_tokens": 2, "cache_read_input_tokens": 10}
     o = fake_sdk["options"]
     assert o.tools == [] and o.setting_sources == [] and o.strict_mcp_config is True
     assert o.permission_mode == "dontAsk" and o.allowed_tools == ["mcp__hani2__get_offer"]

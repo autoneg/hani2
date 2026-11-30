@@ -8,8 +8,10 @@ them: `llm_input_tokens` and `llm_output_tokens`, the cached part of the input
 gives input and output tokens for the Assistant (`support_input_tokens`, `support_output_tokens`)
 and the opponent (`opponent_input_tokens`, `opponent_output_tokens`). Recordings now store cached
 and reasoning tokens with every call. An Assistant or opponent that uses no language model scores 0
-on every column of its role. A session without any call scores 0 everywhere, including cost,
-latency and error rate, which used to be empty.
+on every column of its role. A session without any call now has a cost of 0 rather than empty;
+latency and error rate stay empty. Cached evaluation rows are recomputed once (the judge's values are
+kept). The Claude Code harness now counts cache reads and writes as input tokens, and Claude Code and
+Codex report the cached part.
 
 **Simulated past negotiations** give the Assistant knowledge the human lacks.
 

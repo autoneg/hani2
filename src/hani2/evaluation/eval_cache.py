@@ -34,6 +34,9 @@ from typing import Any, Iterable
 
 CACHE_DIR = "eval_cache"
 VERSION = 1
+#: the version of the live (non-judge) metrics: bump it when a metric's columns or values change, so every
+#: cached row is computed again (the judge's values are kept; they are not recomputed)
+METRICS_VERSION = 2
 _LOCK = threading.RLock()
 
 
@@ -103,7 +106,8 @@ def _write_entry(ref: Any, rec_id: str, entry: dict) -> None:
 
 def _fresh(entry: dict | None, path: Path) -> bool:
     try:
-        return entry is not None and entry.get("file") == path.name and entry.get("size") == path.stat().st_size
+        return (entry is not None and entry.get("file") == path.name and entry.get("size") == path.stat().st_size
+                and entry.get("metrics", 1) == METRICS_VERSION)
     except OSError:
         return False
 
@@ -129,7 +133,7 @@ def evaluate_file(ref: Any, path: Path, *, previous: dict | None = None) -> dict
     size = path.stat().st_size
     rec = Recording.load(path)
     if rec.result is None:  # not a finished game (yet): remembered, so it is not read again until it grows
-        return {"version": VERSION, "id": rec.id, "file": path.name, "size": size, "unfinished": True,
+        return {"version": VERSION, "metrics": METRICS_VERSION, "id": rec.id, "file": path.name, "size": size, "unfinished": True,
                 "row": None, "updated": _now()}
     with projects.use_study(_ref(ref)):
         ev = evaluate_recording(rec, use_llm=False, key=rec.id)
@@ -138,7 +142,7 @@ def evaluate_file(ref: Any, path: Path, *, previous: dict | None = None) -> dict
         rel = str(path.relative_to(root))
     except ValueError:
         rel = path.name
-    return {"version": VERSION, "id": rec.id, "recording": rel, "file": path.name, "size": size,
+    return {"version": VERSION, "metrics": METRICS_VERSION, "id": rec.id, "recording": rel, "file": path.name, "size": size,
             "complete": rec.complete, "row": _clean_row(ev["row"]), "errors": ev["errors"],
             "judged": dict((previous or {}).get("judged") or {}), "updated": _now()}
 
@@ -181,7 +185,7 @@ def rows(ref: Any, *, fill: bool = True) -> tuple[list[dict], dict[str, Any]]:
                     traceback.print_exc()
                     info["failed"] += 1
                     try:  # remembered (until the file changes), so it is not read on every board
-                        _write_entry(ref, rid, {"version": VERSION, "id": rid, "file": path.name,
+                        _write_entry(ref, rid, {"version": VERSION, "metrics": METRICS_VERSION, "id": rid, "file": path.name,
                                                 "size": path.stat().st_size, "unfinished": True, "row": None,
                                                 "error": f"{type(e).__name__}: {e}"[:500], "updated": _now()})
                     except OSError:

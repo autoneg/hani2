@@ -211,8 +211,9 @@ class Codex(HarnessAdapter):
                     raise HarnessError(f"Codex used a built-in tool ({item.get('type')}); answer discarded")
                 elif t == "turn.completed":
                     u = ev.get("usage") or {}
-                    reply.usage = {"input_tokens": int(u.get("input_tokens") or 0),
-                                   "output_tokens": int(u.get("output_tokens") or 0)}
+                    reply.usage = {"input_tokens": int(u.get("input_tokens") or 0),  # cached ones included
+                                   "output_tokens": int(u.get("output_tokens") or 0),
+                                   "cache_read_input_tokens": int(u.get("cached_input_tokens") or 0)}
                 elif t in ("turn.failed", "error"):
                     errors.append(str((ev.get("error") or {}).get("message") or ev.get("message") or t))
             if errors and not reply.text:

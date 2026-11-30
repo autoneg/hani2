@@ -155,10 +155,14 @@ LLM_USAGE_COLUMNS = ("llm_calls", "llm_tokens", "llm_input_tokens", "llm_output_
 
 
 def test_llm_usage_no_calls():
-    # No language model anywhere: every column is 0.
+    # No language model anywhere: every count, token and cost column is 0; latency and error rate are
+    # undefined (empty), since 0 would score as the best value.
     row = _ev([_hdr(), {"t": 1, "k": "end"}], ["llm_usage"])
     for k in LLM_USAGE_COLUMNS:
-        assert row[k] == 0, k
+        if k in ("llm_latency_mean", "llm_error_rate"):
+            assert row.get(k) is None, k
+        else:
+            assert row[k] == 0, k
 
 
 def test_llm_usage_a_role_without_a_model_scores_zero():

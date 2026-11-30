@@ -393,7 +393,8 @@ input grows with the conversation, output with what the model writes.
 $L$ is the set of recorded calls (every role: the Assistant, the autopilot and the Opponent), $L_a$ the
 calls made by the Assistant or the autopilot and $L_o$ those made by the Opponent. A count the provider
 did not report counts 0. **An Assistant or an Opponent that does not use a language model scores 0 on
-every column of its role**, and a session without any call scores 0 on every column.
+every column of its role**, and a session without any call scores 0 on every count, token and cost column
+(latency and error rate stay empty: they are not costs, and 0 would score as the best value).
 
 **Caveats.** Only calls that go through HANI2's language-model service are recorded; an agent calling
 a model on its own is invisible. Token counts depend on the model's tokenizer, so compare them across
@@ -446,12 +447,13 @@ there are calls but none has a price; a lower bound when only some do.
       formula=r"\frac{1}{\lvert L' \rvert} \sum_{c \in L'} \text{latency}(c), \qquad L' = \{c \in L : \text{latency known}\}",
       range="seconds",
       details=r"""
-The mean time a call took. Long latencies make the Assistant or the Opponent feel slow. 0 without calls.
+The mean time a call took. Long latencies make the Assistant or the Opponent feel slow. Empty without
+calls (not 0, which would score as the best latency).
 """),
     C("llm_error_rate", "LLM error rate", "Share of calls that failed", False,
       formula=r"\frac{\lvert \{c \in L : c\ \text{failed}\} \rvert}{\lvert L \rvert}", range="[0, 1]",
       details=r"""
-The share of calls that raised an error. 0 without calls.
+The share of calls that raised an error. Empty without calls (not 0, which would score as the best).
 """),
     C("support_llm_calls", "Assistant LLM calls", "Calls made by the Assistant", formula=r"\lvert L_a \rvert",
       range="count",
@@ -496,7 +498,7 @@ Output tokens of the Opponent (see `llm_output_tokens`).
 ])
 def llm_usage(ctx: EvalContext, options: dict) -> dict:
     """Language-model calls, tokens (total, input, output, cached, reasoning), cost and latency, overall and per role.
-    Every column is 0 for a role (or a session) without calls."""
+    Every count, token and cost column is 0 for a role (or a session) without calls."""
     calls = ctx.llm_calls
 
     def count(u: dict, key: str) -> int:
@@ -516,14 +518,13 @@ def llm_usage(ctx: EvalContext, options: dict) -> dict:
     opp = [c for c in calls if c.get("role") == "opponent"]
     by_role = Counter(c.get("role") for c in calls)
     by_model = Counter(c.get("model") for c in calls)
-    latency = mean([c.get("latency") for c in calls])
     return dict(
         llm_calls=len(calls), llm_tokens=tsum(calls),
         llm_input_tokens=tsum(calls, "prompt_tokens"), llm_output_tokens=tsum(calls, "completion_tokens"),
         llm_cached_input_tokens=tsum(calls, "cached_tokens"), llm_reasoning_tokens=tsum(calls, "reasoning_tokens"),
         llm_cost_usd=float(sum(costs)) if costs else (0.0 if not calls else None),
-        llm_latency_mean=latency if latency is not None else (0.0 if not calls else None),
-        llm_error_rate=(sum(1 for c in calls if c.get("error")) / len(calls)) if calls else 0.0,
+        llm_latency_mean=mean([c.get("latency") for c in calls]),
+        llm_error_rate=(sum(1 for c in calls if c.get("error")) / len(calls)) if calls else None,
         support_llm_calls=len(sup), support_tokens=tsum(sup),
         support_input_tokens=tsum(sup, "prompt_tokens"), support_output_tokens=tsum(sup, "completion_tokens"),
         opponent_llm_calls=len(opp), opponent_tokens=tsum(opp),
