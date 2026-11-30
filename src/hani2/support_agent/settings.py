@@ -153,6 +153,9 @@ DEFAULT_ASSISTANT_SETTINGS: dict[str, Any] = {
     "temperature": 0.3,
     "max_tokens": 2000,
     "max_tool_iterations": 10,
+    # prompt budget: compact state JSON, keep only the last N state snapshots in the conversation
+    # (0 = all), shorten tool descriptions to their first sentence
+    "prompt": {"compact_state": False, "keep_states": 0, "short_tool_descriptions": False},
     "autonomy": "full",
     "capabilities": dict(DEFAULT_CAPABILITIES),
     "proactive": {"on_negotiation_started": False, "on_action_requested": False, "on_negotiation_ended": False},

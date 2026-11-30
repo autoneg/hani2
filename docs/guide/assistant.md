@@ -298,6 +298,7 @@ The agent reads `assistant_settings.json` from the settings folder (`~/negmas/ha
 | `temperature` | `0.3` | Sampling temperature. |
 | `max_tokens` | `2000` | Maximum tokens per completion. |
 | `max_tool_iterations` | `10` | Maximum model calls per turn. Each call may run several functions. |
+| `prompt` | all off | The prompt budget. `compact_state`: send the negotiation state as compact JSON instead of indented JSON. `keep_states`: keep only the last N state snapshots in the conversation sent to the model (older ones, and older results of `get_negotiation_state`, become a one-line note; `0` keeps all). `short_tool_descriptions`: cut every function and parameter description to its first sentence. Each snapshot repeats the whole state, so with all snapshots kept the input grows with every turn. |
 | `autonomy` | `"full"` | The admin's autonomy ceiling: `suggest`, `semi` or `full`. |
 | `capabilities` | all `true` | The admin grant: one boolean per capability (see below). Missing keys default to `true`. |
 | `proactive` | all `false` | `on_negotiation_started`, `on_action_requested`, `on_negotiation_ended`: whether the agent speaks up unprompted on each event. |
