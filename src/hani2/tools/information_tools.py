@@ -4,6 +4,8 @@
   shows any one of them offer by offer.
 * :class:`MarketResearchTool` shows the market research when the human is
   given it.
+* :class:`RelatedNegotiationsTool` explores the past negotiations (admins only unless the
+  ``past_negotiations.tool`` setting offers it to everyone).
 * :class:`BriefingTool` shows the human's private briefings (instructions and
   limits that are not in their preferences) and what only they may do.
 
@@ -21,7 +23,7 @@ from hani2.tools import ui
 from hani2.tools.base import Tool
 from hani2.tools.plotting import AGENT_COLOR, HUMAN_COLOR, base_layout
 
-__all__ = ["BriefingTool", "PastNegotiationsTool", "MarketResearchTool"]
+__all__ = ["BriefingTool", "PastNegotiationsTool", "MarketResearchTool", "RelatedNegotiationsTool"]
 
 
 def _pct(v: Any) -> str:
@@ -258,3 +260,250 @@ class MarketResearchTool(Tool):
                 items.append(ui.markdown(str(rec["notes"]), size="sm"))
             comps.append(ui.card(*items, title=title))
         return comps
+
+
+class RelatedNegotiationsTool(Tool):
+    """Explore the past negotiations of this scenario: a summary of each, its whole history as
+    a chat or in a plot, the conditions they were generated under and how alike each past
+    party's preferences are to this negotiation's (see :mod:`hani2.past_negotiations`).
+
+    Only admins get it unless ``information.past_negotiations.tool`` is ``everyone`` (in env.json,
+    a project or a study). Admins see every record with the opponent's utilities and values on
+    disagreement; a participant sees the records they hold, without the opponent's side unless
+    ``tool_opponent`` is on (the plot is then of the offers' worth to their side and of the
+    options offered). The Assistant reading it sees only what it holds, never the opponent's side.
+    """
+
+    name = "Related Negotiations"
+    groups = ("information",)
+    description = "Explore earlier negotiations in this scenario: results, every message, and how alike the parties were."
+    help = """
+    **What it shows.** Earlier negotiations in this same scenario. The table sums each one up:
+    who negotiated, how it ended, what your side got and how alike your side's preferences were
+    to yours (1: the same ranking of deals, 0: unrelated). Pick one to read it as a chat or see
+    it in a plot. *How they were generated* says how the past parties relate to you and your
+    opponent.
+
+    **How to use it.** Look at what opponents like yours accepted, how fast they conceded and
+    which offers they repeated. Records whose preferences are most like yours tell you most.
+    """
+    icon = "messages-square"
+    pane = "upper"
+    timing = "load"
+    order = 3
+    private_information = True
+
+    # -- who sees what -------------------------------------------------------- #
+    def _viewer(self) -> str:
+        sess = self.session_state.get("_session")
+        try:
+            return sess.current_viewer() if sess is not None else "human"
+        except Exception:  # noqa: BLE001
+            return "human"
+
+    def _settings(self) -> dict:
+        return self.information.settings.get("past_negotiations") or {}
+
+    def _offered(self) -> bool:
+        return self.is_admin or self._settings().get("tool") == "everyone"
+
+    def _records(self) -> list[dict[str, Any]]:
+        st = self.information
+        if self._viewer() == "assistant":
+            return st.held_by("assistant")
+        return list(st.past) if self.is_admin else st.held_by("human")
+
+    def _show_opponent(self) -> bool:
+        if self._viewer() == "assistant":
+            return False
+        return self.is_admin or bool(self._settings().get("tool_opponent"))
+
+    def available(self) -> bool:
+        st = self.information
+        return self._offered() and (st.past_pending or bool(self.is_admin and st.past) or bool(st.human_past))
+
+    def private_now(self) -> bool:
+        st = self.information
+        shown = [r["id"] for r in (st.past if self.is_admin else st.held_by("human"))]
+        return self._show_opponent() or any(pid not in st.assistant_past for pid in shown)
+
+    # -- the view ------------------------------------------------------------- #
+    def view(self):
+        from hani2.past_negotiations import conditions_text
+
+        st = self.information
+        recs = self._records()
+        opp = self._show_opponent()
+        comps: list[ui.Component] = []
+        if st.past_pending:
+            comps.append(ui.alert("The past negotiations are being played; they appear here when they are ready.", "info"))
+        cond = conditions_text(st.past_conditions)
+        if cond:
+            comps.append(ui.card(ui.kv({k[0].upper() + k[1:]: v for k, v in cond.items()}),
+                                 title="How they were generated", collapsible=True, collapsed=not self.is_admin))
+        if not recs:
+            if not st.past_pending:
+                comps.append(ui.text_block("No past negotiations to show.", muted=True))
+            return comps
+        own = st.human_role
+        rows = []
+        for r in recs:
+            other = st._other_role(r)
+            agents = r.get("agents") or {}
+            row: dict[str, Any] = {
+                "Id": r["id"],
+                "Result": "Agreement" if r.get("agreement") else "No agreement",
+                "Rounds": r.get("steps"),
+                "Your side": _agent(agents.get(own)) or (r.get("styles") or {}).get(own, ""),
+                "Opponent": _agent(agents.get(other)) or (r.get("styles") or {}).get(other, ""),
+            }
+            if st.past_utilities("human" if self._viewer() != "assistant" else "assistant") != "none":
+                row["Your side got"] = (r.get("utilities") or {}).get(own)
+            row["Like your preferences"] = (r.get("similarity") or {}).get(own)
+            if opp:
+                row["Opponent got"] = (r.get("utilities") or {}).get(other)
+                row["Opponent like this opponent"] = (r.get("similarity") or {}).get(other)
+                row["Your side's no-deal"] = (r.get("reserved_values") or {}).get(own)
+                row["Opponent's no-deal"] = (r.get("reserved_values") or {}).get(other)
+            rows.append(row)
+        ids = [r["id"] for r in recs]
+        sel = self.values.get("negotiation")
+        if sel not in ids:
+            sel = ids[0]
+        rec = next(r for r in recs if r["id"] == sel)
+        as_ = self.values.get("show_as") or "Chat"
+        comps += [
+            ui.table(rows, formats={**_percent_formats(rows, "Your side got", "Opponent got", "Your side's no-deal",
+                                                       "Opponent's no-deal"),
+                                    **{c: "float" for c in ("Like your preferences", "Opponent like this opponent")}},
+                     sortable=True, page_size=20, on_select="pick", selected=ids.index(sel)),
+            ui.row(ui.select("negotiation", ids, sel, label="Negotiation"),
+                   ui.radio("show_as", ["Chat", "Plot"], as_, label="Show as")),
+            *(self._chat(rec, opp) if as_ == "Chat" else self._plot(rec, opp)),
+        ]
+        return comps
+
+    def _who(self, rec: dict, by: str) -> str:
+        return "Your side" if str(by) == self.information.human_role else "Opponent"
+
+    def _chat(self, rec: dict, opp: bool) -> list[ui.Component]:
+        from hani2.information import _offer_text
+
+        st = self.information
+        own, other = st.human_role, st._other_role(rec)
+        sess = self.session
+        utilities = st.past_utilities("assistant" if self._viewer() == "assistant" else "human")
+        lines = []
+        for o in rec.get("offers") or []:
+            who = self._who(rec, o.get("by"))
+            mine = who == "Your side"
+            parts = [f"**Round {int(o.get('step') or 0) + 1} · {who}**"]
+            if o.get("offer") is not None:
+                worth = []
+                u = o.get("utilities") or {}
+                if utilities != "none" and u.get(own) is not None:
+                    worth.append(f"your side {_pct(u[own])}")
+                if opp and u.get(other) is not None:
+                    worth.append(f"opponent {_pct(u[other])}")
+                parts.append(f"offers {_offer_text(sess, o['offer'], mine)}" + (f" ({', '.join(worth)})" if worth else ""))
+            if o.get("text"):
+                parts.append(f"\n\n> {str(o['text']).strip()}")
+            lines.append(" ".join(parts[:2]) + "".join(parts[2:]))
+        end = (f"**Agreement:** {_offer_text(sess, rec['agreement'], True)}" if rec.get("agreement")
+               else f"**No agreement** ({rec.get('ended_by') or 'ended'})")
+        body = "\n\n".join(lines + [end]) if lines else end
+        if rec.get("keep") == "offers":
+            body += "\n\n*Only the offers were kept, not the messages.*"
+        return [ui.card(ui.markdown(body, size="sm"), title=f"{rec['id']} as a chat")]
+
+    def _plot(self, rec: dict, opp: bool) -> list[ui.Component]:
+        st = self.information
+        own, other = st.human_role, st._other_role(rec)
+        offers = [o for o in rec.get("offers") or [] if o.get("offer") is not None]
+        if opp:
+            return [self._utility_plot(rec, offers, own, other)]
+        comps: list[ui.Component] = []
+        utilities = st.past_utilities("assistant" if self._viewer() == "assistant" else "human")
+        if utilities != "none":
+            fig = go.Figure()
+            for who, color in (("Your side", HUMAN_COLOR), ("Opponent", AGENT_COLOR)):
+                pts = [o for o in offers if self._who(rec, o.get("by")) == who]
+                if pts:
+                    fig.add_trace(go.Scatter(x=[int(o["step"]) + 1 for o in pts],
+                                             y=[100 * float((o.get("utilities") or {}).get(own) or 0) for o in pts],
+                                             mode="lines+markers", name=f"{who}'s offers", line=dict(color=color)))
+            fig.update_layout(**base_layout(240, xaxis_title="Round", yaxis_title="Worth to your side (%)"))
+            comps.append(ui.card(ui.plot(fig), title="Worth of the offers to your side"))
+        issues = [str(i.name) for i in self.session.issues]
+        issue = self.values.get("issue") if self.values.get("issue") in issues else (issues[0] if issues else None)
+        if issue is not None:
+            counts: dict[str, dict[str, int]] = {"Your side": {}, "Opponent": {}}
+            order: list[str] = []
+            for o in offers:
+                v = str(((self.session.display_outcome(dict(o["offer"])) or o["offer"]) or {}).get(issue, ""))
+                if v not in order:
+                    order.append(v)
+                d = counts[self._who(rec, o.get("by"))]
+                d[v] = d.get(v, 0) + 1
+            try:
+                order.sort(key=lambda x: float(x))
+            except ValueError:
+                pass
+            fig = go.Figure()
+            for who, color in (("Your side", HUMAN_COLOR), ("Opponent", AGENT_COLOR)):
+                fig.add_trace(go.Bar(x=order, y=[counts[who].get(v, 0) for v in order], name=who, marker_color=color))
+            fig.update_layout(**base_layout(240, xaxis_title=issue, yaxis_title="Times offered"), barmode="group")
+            comps += [ui.select("issue", issues, issue, label="Issue"),
+                      ui.card(ui.plot(fig), title=f"Options of {issue} offered")]
+        return comps
+
+    def _utility_plot(self, rec: dict, offers: list, own: str, other: str) -> ui.Component:
+        from hani2.past_negotiations import ufun_from_data
+
+        fig = go.Figure()
+        os_ = self.session.scenario.outcome_space if self.session.scenario is not None else None
+        uf = rec.get("ufuns") or {}
+        a, b = ufun_from_data(uf.get(own), os_), ufun_from_data(uf.get(other), os_)
+        if a is not None and b is not None:
+            try:
+                outs = list(os_.enumerate_or_sample(max_cardinality=3000))
+                fig.add_trace(go.Scatter(x=[float(b(o)) for o in outs], y=[float(a(o)) for o in outs], mode="markers",
+                                         name="Outcomes", marker=dict(color="rgba(128,128,128,0.4)", size=4),
+                                         hoverinfo="skip"))
+            except Exception:  # noqa: BLE001
+                pass
+        for who, color in (("Your side", HUMAN_COLOR), ("Opponent", AGENT_COLOR)):
+            pts = [o for o in offers if self._who(rec, o.get("by")) == who]
+            if pts:
+                fig.add_trace(go.Scatter(x=[(o.get("utilities") or {}).get(other) for o in pts],
+                                         y=[(o.get("utilities") or {}).get(own) for o in pts],
+                                         mode="lines+markers", name=f"{who}'s offers", line=dict(color=color),
+                                         text=[f"round {int(o['step']) + 1}" for o in pts]))
+        if rec.get("agreement"):
+            u = rec.get("utilities") or {}
+            fig.add_trace(go.Scatter(x=[u.get(other)], y=[u.get(own)], mode="markers", name="Agreement",
+                                     marker=dict(color="#22c55e", size=14, symbol="star")))
+        rv = rec.get("reserved_values") or {}
+        fig.update_layout(**base_layout(380, xaxis_title=f"Opponent ({other}) utility",
+                                        yaxis_title=f"Your side ({own}) utility"))
+        if rv.get(own) is not None:
+            fig.add_hline(y=float(rv[own]), line_dash="dot", line_color=HUMAN_COLOR)
+        if rv.get(other) is not None:
+            fig.add_vline(x=float(rv[other]), line_dash="dot", line_color=AGENT_COLOR)
+        return ui.card(ui.plot(fig), title=f"{rec['id']} in utility space",
+                       collapsible=False)
+
+    def on_action(self, action: str, payload: dict[str, Any]) -> None:
+        if action == "pick":
+            row = payload.get("row") or {}
+            if row.get("Id"):
+                self.values["negotiation"] = row["Id"]
+                self.refresh()
+
+
+def _agent(spec: Any) -> str:
+    if not spec:
+        return ""
+    from hani2.information import _agent_label
+
+    return _agent_label(spec)

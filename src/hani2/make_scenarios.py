@@ -177,7 +177,7 @@ def generate_one(scenario_type: str, index: int, type_dir: Path, human_index: in
                  min_opp: float, max_opp: float, set_reservations: bool,
                  user_max: float, agent_max: float, max_tries: int,
                  seed: int | str | None = None, simple: bool = False,
-                 normalized: bool = True) -> tuple[bool, str]:
+                 normalized: bool = True, past: dict | None = None) -> tuple[bool, str]:
     """Generate (or skip) one scenario directory, optionally caching its inverse.
     ``normalized=False``: the scenario is kept as its maker draws it without normalizing
     (:func:`hani2.scenario_store.make_scenario`); the opposition band is measured on a
@@ -221,9 +221,51 @@ def generate_one(scenario_type: str, index: int, type_dir: Path, human_index: in
     inv_note = (" ".join(write_inverter(out_dir, i) for i in range(len(scenario.ufuns)))
                 if cache_inverter else "")
 
+    past_note = write_past(out_dir, past) if past else ""
     card = scenario.outcome_space.cardinality
     return True, (f"wrote {out_dir.name} (card={card} opp={opp:.3f}{res_note} "
-                  f"tries={tries}) {inv_note}".rstrip())
+                  f"tries={tries}) {inv_note}{past_note}".rstrip())
+
+
+def write_past(out_dir: Path, settings: dict) -> str:
+    """Simulate the past negotiations of a saved scenario (reloaded, as it is served) and write them,
+    with their conditions, next to it (see :mod:`hani2.past_negotiations`). Never raises."""
+    from hani2 import information as info
+    from hani2 import past_negotiations as pn
+
+    try:
+        served = Scenario.load(out_dir)
+        if served is None:
+            raise ValueError(f"could not reload scenario from {out_dir}")
+        recs, cond = pn.generate_for(served, settings, roles=settings.get("roles"),
+                                     seed_text=f"{served.outcome_space.name}|{out_dir.name}")
+        info.write_past_file(out_dir, recs, cond)
+        return f" +past({len(recs)})"
+    except Exception as e:  # noqa: BLE001
+        return f" +past FAILED: {e!r}"
+
+
+def past_settings(count: int, options: str | None) -> dict | None:
+    """The ``past_negotiations`` settings of ``--past`` / ``--past-options`` (a JSON or YAML file, or
+    inline JSON, with keys such as ``self_preferences``, ``opponent_agent``, ``keep``)."""
+    if count <= 0:
+        return None
+    from hani2 import past_negotiations as pn
+
+    extra: dict = {}
+    if options:
+        import json
+
+        import yaml
+
+        path = Path(options).expanduser()
+        text = path.read_text(encoding="utf-8") if path.is_file() else options
+        extra = (yaml.safe_load(text) if path.suffix in (".yml", ".yaml") else json.loads(text)) or {}
+    roles = extra.pop("roles", None)
+    out = pn.settings_for(**{**extra, "count": count})
+    if roles:
+        out["roles"] = list(roles)
+    return out
 
 
 def rebuild_inverses(base: Path, types: list[str], count: int,
@@ -287,6 +329,13 @@ def generate(
         "--force", help="Regenerate even if the scenario dir already exists")] = False,
     scenario_set: Annotated[Optional[str], typer.Option(
         "--set", help="Generate the types of this scenario set (default: the active set).")] = None,
+    past: Annotated[int, typer.Option(
+        "--past", help="Also simulate this many past negotiations per scenario (_past_negotiations.yaml, with the "
+        "conditions they were generated under); 0: none (default). A slot that is kept gets none.")] = 0,
+    past_options: Annotated[Optional[str], typer.Option(
+        "--past-options", help="The conditions of --past: a JSON/YAML file or inline JSON, e.g. "
+        "'{\"self_preferences\": \"same\", \"opponent_preferences\": \"any\", \"opponent_agent\": \"variable\", "
+        "\"keep\": \"offers\"}' (see hani2 scenario past --help).")] = None,
     simple: Annotated[Optional[bool], typer.Option(
         "--simple/--no-simple",
         help="Simple scenarios: round numbers, linear and symmetric preferences (default: the "
@@ -354,7 +403,9 @@ def generate(
         normalized = normalized_scenarios()
     print(f"Normalized    : {normalized}" + (" (ignored: simple scenarios are always normalized; add --no-simple)"
                                                 if simple and not normalized else ""))
+    past_cfg = past_settings(past, past_options)
     print(f"Force rewrite : {force}")
+    print(f"Past negs     : {past if past_cfg else 'none'}")
     print("-" * 60)
 
     t0 = time.perf_counter()
@@ -369,6 +420,7 @@ def generate(
                     scenario_type, i, type_dir, human_index, force, cache_inverter,
                     rng, min_opposition, max_opposition, set_reservations,
                     user_reserved_max, agent_reserved_max, max_tries, seed, bool(simple), bool(normalized),
+                    past_cfg,
                 )
             except Exception as e:
                 total_err += 1

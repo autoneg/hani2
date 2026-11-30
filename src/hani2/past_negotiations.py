@@ -439,3 +439,38 @@ def generate(scenario: Any, settings: dict, *, self_role: str | None = None, see
             **({"runtime": True} if any(x == "runtime" for x in how.values()) else {}),
         })
     return out
+
+
+def participant_role(scenario: Any) -> str:
+    """The role the participant plays in ``scenario`` by the default role rule."""
+    from hani2.scenario_store import assign_human
+
+    ufuns = list(scenario.ufuns)
+    return str(ufuns[assign_human(scenario, "auto", 1)].name)
+
+
+def settings_for(**choices: Any) -> dict[str, Any]:
+    """Resolved ``past_negotiations`` settings with ``choices`` (``count``, the six conditions,
+    ``keep``, ``n_steps``, ``noise``, ``seed``, ``negotiators``) over the defaults; ``None``
+    values keep the default. ``count`` defaults to :data:`DEFAULT_COUNT`."""
+    from hani2.information import resolve_settings
+
+    raw = {k: v for k, v in choices.items() if v is not None}
+    raw.setdefault("count", DEFAULT_COUNT)
+    return resolve_settings({"past_negotiations": raw})["past_negotiations"]
+
+
+def generate_for(scenario: Any, settings: dict, *, roles: list[str] | None = None,
+                 seed_text: str = "") -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """``(records, conditions)`` of a scenario: ``settings["count"]`` records for each of ``roles``
+    as your side (default: the participant's role), numbered on. Run-time agents cannot be known
+    here, so they vary (the conditions keep ``runtime`` and the records say how each was chosen)."""
+    all_roles = [str(u.name) for u in scenario.ufuns]
+    roles = [r for r in (roles or [participant_role(scenario)]) if r in all_roles] or [participant_role(scenario)]
+    out: list[dict[str, Any]] = []
+    for r in roles:
+        out += generate(scenario, settings, self_role=r, seed_text=f"{seed_text}|{r}", start=len(out))
+    c = conditions(settings)
+    c["roles"] = roles
+    c["count"] = len(out)
+    return out, c

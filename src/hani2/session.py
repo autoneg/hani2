@@ -1012,7 +1012,10 @@ class NegotiationSession:
         if audience == "assistant":
             return {**st.describe_split(),
                     "how_to_use": "The participant and you know different things. Call get_private_information for "
-                                  "what only you know (and show_past_negotiation for one record). The participant "
+                                  "what only you know (with the past negotiations you hold and the conditions they "
+                                  "were generated under), show_past_negotiation for every offer of one record and "
+                                  "past_negotiation_preferences for the preferences of its side in the participant's "
+                                  "role (never the opponent's). The participant "
                                   "cannot see your share unless you tell them; ask them about theirs."}
         return {"split": True}
 

@@ -107,6 +107,8 @@ class ToolDispatcher:
                                         self._schema_get_private_information),
             "show_past_negotiation": (Capability.PRIVATE_INFO, self._show_past_negotiation,
                                       self._schema_show_past_negotiation),
+            "past_negotiation_preferences": (Capability.PRIVATE_INFO, self._past_negotiation_preferences,
+                                             self._schema_past_negotiation_preferences),
             "get_opponent_utility": (Capability.OPPONENT_UTILITY, self._get_opponent_utility,
                                      self._schema_get_opponent_utility),
             # model_choice or own_models (the runtime checks which sequences it may use)
@@ -172,7 +174,7 @@ class ToolDispatcher:
             elif self.caps.has(cap):
                 if cap == Capability.PRIVATE_INFO and not self._information_split():
                     continue  # nothing private this round
-                if name == "show_past_negotiation" and not self._holds_past():
+                if name in ("show_past_negotiation", "past_negotiation_preferences") and not self._holds_past():
                     continue
                 names.append(name)
         return names
@@ -721,11 +723,26 @@ class ToolDispatcher:
     def _show_past_negotiation(self, args: dict) -> dict:
         return self.runtime.past_negotiation(str(args.get("id") or ""))
 
+    def _past_negotiation_preferences(self, args: dict) -> dict:
+        return self.runtime.past_negotiation_preferences(str(args.get("id") or ""))
+
+    def _schema_past_negotiation_preferences(self) -> dict:
+        return _fn(
+            "past_negotiation_preferences",
+            "The preferences of the side in the participant's role in one past negotiation you hold (issue weights "
+            "and option values, as much as you know of the participant's own) and how alike they are to the "
+            "participant's (1: the same ranking of deals, 0: unrelated). The opponent's are never shown.",
+            {"id": {"type": "string", "description": "The negotiation's id, e.g. P2 (from get_private_information)"}},
+            ["id"],
+        )
+
     def _schema_show_past_negotiation(self) -> dict:
         return _fn(
             "show_past_negotiation",
-            "Every offer of one past negotiation you hold (in this scenario, with similar parties): who offered what, "
-            "and how it ended.",
+            "Every offer and message of one past negotiation you hold (in this scenario): who offered what, what it "
+            "was worth to the side in the participant's role then and to the participant now, who negotiated, how "
+            "it ended, and how alike that side's preferences are to the participant's. The conditions the past "
+            "negotiations were generated under are in get_private_information.",
             {"id": {"type": "string", "description": "The negotiation's id, e.g. P2 (from get_private_information)"}},
             ["id"],
         )
