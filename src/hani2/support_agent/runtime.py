@@ -29,6 +29,26 @@ import traceback
 import uuid
 from typing import TYPE_CHECKING, Any
 
+STATE_HEADER = "[Current negotiation state]\n"
+STATE_SEPARATOR = "\n\n---\n"
+STATE_OMITTED = "[Earlier negotiation state omitted; a newer one follows]"
+
+
+def _first_sentence(text: str, limit: int = 200) -> str:
+    m = re.match(r"(.+?[.!?])(\s|$)", (text or "").strip(), re.S)
+    return (m.group(1) if m else (text or "").strip())[:limit]
+
+
+def _short_schema(tool: dict) -> dict:
+    t = json.loads(json.dumps(tool))
+    f = t.get("function") or {}
+    if f.get("description"):
+        f["description"] = _first_sentence(f["description"])
+    for p in ((f.get("parameters") or {}).get("properties") or {}).values():
+        if isinstance(p, dict) and p.get("description"):
+            p["description"] = _first_sentence(p["description"], 100)
+    return t
+
 from hani2.support_agent.capabilities import ADMIN_ONLY_CAPABILITIES, CAPABILITY_INFO, Autonomy, Capability, CapabilityState
 from hani2.support_agent.settings import load_support_agent_settings, support_agent_enabled
 from hani2 import events as ev
@@ -692,7 +712,38 @@ class SupportAgent:
             ctx = self.context()
         except Exception:
             return None
-        return "[Current negotiation state]\n" + json.dumps(ctx, default=str, indent=2)
+        if (self.settings.get("prompt") or {}).get("compact_state"):
+            return STATE_HEADER + json.dumps(ctx, default=str, separators=(",", ":"))
+        return STATE_HEADER + json.dumps(ctx, default=str, indent=2)
+
+    def _prompt_messages(self) -> list[dict]:
+        """The conversation as sent to the model: ``prompt.keep_states`` > 0 replaces every state
+        snapshot but the last ``keep_states`` (and the results of ``get_negotiation_state`` older than
+        them) by a short note. ``self.messages`` itself is never changed."""
+        keep = int((self.settings.get("prompt") or {}).get("keep_states") or 0)
+        if keep <= 0:
+            return self.messages
+        idx = [i for i, m in enumerate(self.messages)
+               if m.get("role") == "user" and str(m.get("content") or "").startswith(STATE_HEADER)]
+        if len(idx) <= keep:
+            return self.messages
+        cut = idx[-keep]
+        drop = set(idx[:-keep])
+        out = []
+        for i, m in enumerate(self.messages):
+            if i in drop:
+                rest = str(m["content"]).split(STATE_SEPARATOR, 1)
+                m = {**m, "content": STATE_OMITTED + (STATE_SEPARATOR + rest[1] if len(rest) > 1 else "")}
+            elif i < cut and m.get("role") == "tool" and m.get("name") == "get_negotiation_state":
+                m = {**m, "content": STATE_OMITTED}
+            out.append(m)
+        return out
+
+    def _prompt_tools(self, tools: list[dict]) -> list[dict]:
+        """``prompt.short_tool_descriptions``: each function and parameter description cut to its first sentence."""
+        if not tools or not (self.settings.get("prompt") or {}).get("short_tool_descriptions"):
+            return tools
+        return [_short_schema(t) for t in tools]
 
     def on_draft_changed(self, draft: dict[str, Any]) -> None:
         """The human edited the counter-offer. Default: the reserved-value warning."""
@@ -1043,11 +1094,11 @@ class SupportAgent:
         self._set_busy_state()
         try:
             if user_text is not None:
-                content = f"{context_note}\n\n---\n{user_text}" if context_note else user_text
+                content = f"{context_note}{STATE_SEPARATOR}{user_text}" if context_note else user_text
                 self.messages.append({"role": "user", "content": content})
             if system_note is not None:
                 if context_note and user_text is None:
-                    system_note = f"{context_note}\n\n---\n{system_note}"
+                    system_note = f"{context_note}{STATE_SEPARATOR}{system_note}"
                 self.messages.append({"role": "user", "content": system_note})
             tools = self.dispatcher.schemas()
             max_iter = int(self.settings.get("max_tool_iterations", 10))
@@ -1232,12 +1283,13 @@ class SupportAgent:
 
         def _messages(res):
             used[:] = [res]
-            return flatten_tool_messages(self.messages) if res.is_ollama else self.messages
+            msgs = self._prompt_messages()
+            return flatten_tool_messages(msgs) if res.is_ollama else msgs
 
         extra: dict[str, Any] = {}
         if tools:
             # with no_tools the schemas stay (the history holds tool calls) but none may be called
-            extra["tools"] = tools
+            extra["tools"] = self._prompt_tools(tools)
             extra["tool_choice"] = "none" if no_tools else "required" if force_action else "auto"
         # the session's own settings may still tune the call (old keys; a chain entry's params win)
         params = {k: s.get(k) for k in ("temperature", "max_tokens") if s.get(k) is not None}
