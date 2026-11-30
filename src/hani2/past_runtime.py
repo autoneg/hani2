@@ -149,8 +149,10 @@ def assistant_runner(parent: "NegotiationSession"):
                 raise RuntimeError("the Assistant could not be started for a past negotiation")
             s.recorder = None
             s.admin_prefs["information"] = {"past_negotiations": {"enabled": False}}
-            sc = copy.deepcopy(scenario)
+            sc = copy.copy(scenario)  # the same outcome space, the past parties' preferences
             sc.ufuns = tuple(ufuns)
+            sc.mechanism_params = dict(getattr(scenario, "mechanism_params", None) or {})
+            sc.info = dict(getattr(scenario, "info", None) or {})
             with s.lock:
                 s.ss["scenario"] = sc
                 s.ss["scenario_info"] = dict(parent.ss.get("scenario_info") or {})
