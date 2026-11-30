@@ -38,7 +38,7 @@ With direction `lower`, every rule is turned around ($1 - \cdot$). `reciprocal` 
 
 ## Metric columns
 
-190 numeric columns of 25 metrics: 114 hard, 35 soft, 23 subjective, 18 score. 112 have a direction; the other 78 are descriptive, so a score that uses one of them must state its direction. Every one is a game-level criterion.
+198 numeric columns of 25 metrics: 122 hard, 35 soft, 23 subjective, 18 score. 119 have a direction; the other 79 are descriptive, so a score that uses one of them must state its direction. Every one is a game-level criterion.
 
 ### Measured from the log (hard) {#source-hard}
 
@@ -72,13 +72,21 @@ With direction `lower`, every rule is turned around ($1 - \cdot$). `reciprocal` 
 | `n_text_messages` | Text messages | none | saturating (s = reference median) | live | [`length`](metrics.md) |
 | `llm_calls` | LLM calls | none | saturating (s = reference median) | live | [`llm_usage`](metrics.md) |
 | `llm_tokens` | LLM tokens | lower | reciprocal (s = reference median) | live | [`llm_usage`](metrics.md) |
+| `llm_input_tokens` | LLM input tokens | lower | reciprocal (s = reference median) | live | [`llm_usage`](metrics.md) |
+| `llm_output_tokens` | LLM output tokens | lower | reciprocal (s = reference median) | live | [`llm_usage`](metrics.md) |
+| `llm_cached_input_tokens` | LLM cached input tokens | none | saturating (s = reference median) | live | [`llm_usage`](metrics.md) |
+| `llm_reasoning_tokens` | LLM reasoning tokens | lower | reciprocal (s = reference median) | live | [`llm_usage`](metrics.md) |
 | `llm_cost_usd` | LLM cost (USD) | lower | reciprocal (s = reference median) | live | [`llm_usage`](metrics.md) |
 | `llm_latency_mean` | LLM latency (s) | lower | reciprocal (s = reference median) | live | [`llm_usage`](metrics.md) |
 | `llm_error_rate` | LLM error rate | lower | bounded [0, 1] | live | [`llm_usage`](metrics.md) |
 | `support_llm_calls` | Assistant LLM calls | none | saturating (s = reference median) | live | [`llm_usage`](metrics.md) |
 | `support_tokens` | Assistant tokens | lower | reciprocal (s = reference median) | live | [`llm_usage`](metrics.md) |
+| `support_input_tokens` | Assistant input tokens | lower | reciprocal (s = reference median) | live | [`llm_usage`](metrics.md) |
+| `support_output_tokens` | Assistant output tokens | lower | reciprocal (s = reference median) | live | [`llm_usage`](metrics.md) |
 | `opponent_llm_calls` | Opponent LLM calls | none | saturating (s = reference median) | live | [`llm_usage`](metrics.md) |
 | `opponent_tokens` | Opponent tokens | lower | reciprocal (s = reference median) | live | [`llm_usage`](metrics.md) |
+| `opponent_input_tokens` | Opponent input tokens | lower | reciprocal (s = reference median) | live | [`llm_usage`](metrics.md) |
+| `opponent_output_tokens` | Opponent output tokens | lower | reciprocal (s = reference median) | live | [`llm_usage`](metrics.md) |
 | `human_move_silent` | Human: silent | none | bounded [0, 1] | live | [`dynamics`](metrics.md) |
 | `human_move_nice` | Human: nice | none | bounded [0, 1] | live | [`dynamics`](metrics.md) |
 | `human_move_fortunate` | Human: fortunate | none | bounded [0, 1] | live | [`dynamics`](metrics.md) |

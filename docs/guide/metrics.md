@@ -587,22 +587,37 @@ Turns of the trace (both sides) that carried a text message, with or without an 
 
 *hard*
 
-Language-model calls, tokens, cost and latency, overall and per role.
+Language-model calls, tokens (total, input, output, cached, reasoning), cost and latency, overall and per role.
+Every column is 0 for a role (or a session) without calls.
 
 $$
-\tau(c) = \text{total\_tokens}(c) \ \text{or}\ \text{prompt\_tokens}(c) + \text{completion\_tokens}(c)
+\tau(c) = \text{total\_tokens}(c) \ \text{or}\ \text{in}(c) + \text{out}(c)
 $$
 
 Language-model calls made during the session, their tokens, cost, latency and failures, overall and per
-role. Tokens are a proxy for energy use and climate impact, cost for the price of running a study.
+role. Tokens are the neutral measure of what a negotiation costs: they do not depend on the provider's
+price list or the hardware, and they are a proxy for energy use and climate impact. Cost in US dollars is
+the price of running a study.
+
+The token columns follow the usage every provider reports with a reply (OpenAI's `usage` object, which
+other APIs map onto): **input tokens** $\text{in}(c)$ (`prompt_tokens`: everything sent to the model,
+the system prompt, the conversation and the function schemas), **output tokens** $\text{out}(c)$
+(`completion_tokens`: everything it generated, including hidden reasoning), the **cached input tokens**
+$\text{cache}(c) \leq \text{in}(c)$ read from the provider's prompt cache (`prompt_tokens_details.cached_tokens`,
+Anthropic's `cache_read_input_tokens`; usually billed at a fraction of the price) and the **reasoning
+tokens** $\text{reason}(c) \leq \text{out}(c)$ (`completion_tokens_details.reasoning_tokens`). Input and
+output are reported apart because they are priced apart (output costs 3–8× more) and grow differently:
+input grows with the conversation, output with what the model writes.
 
 $L$ is the set of recorded calls (every role: the Assistant, the autopilot and the Opponent), $L_a$ the
-calls made by the Assistant or the autopilot and $L_o$ those made by the Opponent. $\tau(c)$ is the
-tokens of call $c$ as reported by the provider (0 when it reported none).
+calls made by the Assistant or the autopilot and $L_o$ those made by the Opponent. A count the provider
+did not report counts 0. **An Assistant or an Opponent that does not use a language model scores 0 on
+every column of its role**, and a session without any call scores 0 on every column.
 
 **Caveats.** Only calls that go through HANI2's language-model service are recorded; an agent calling
-a model on its own is invisible. Cost is known only when the provider's price is; the per-role and
-per-model counts are in the details.
+a model on its own is invisible. Token counts depend on the model's tokenizer, so compare them across
+models with care. Cost is known only when the provider's price is; the per-role and per-model counts are
+in the details.
 
 #### `llm_calls` — LLM calls
 
@@ -618,7 +633,7 @@ Every recorded language-model call, by any role.
 
 #### `llm_tokens` — LLM tokens
 
-*Prompt + completion tokens (energy / climate proxy)*
+*Input + output tokens (energy / climate proxy)*
 
 **Range:** tokens · **Direction:** lower is better
 
@@ -626,8 +641,61 @@ $$
 \sum_{c \in L} \tau(c)
 $$
 
-Total tokens of every call: the provider's `total_tokens`, else prompt + completion tokens. Calls
+Total tokens of every call: the provider's `total_tokens`, else input + output tokens. Calls
 without usage information count 0, so this is a lower bound when some providers do not report it.
+
+#### `llm_input_tokens` — LLM input tokens
+
+*Tokens sent to the model (prompt tokens)*
+
+**Range:** tokens · **Direction:** lower is better
+
+$$
+\sum_{c \in L} \text{in}(c)
+$$
+
+The input (prompt) tokens of every call: system prompt, conversation, negotiation state and function
+schemas. A call that reported only a total counts 0 here.
+
+#### `llm_output_tokens` — LLM output tokens
+
+*Tokens the model generated (completion tokens)*
+
+**Range:** tokens · **Direction:** lower is better
+
+$$
+\sum_{c \in L} \text{out}(c)
+$$
+
+The output (completion) tokens of every call, hidden reasoning included. A call that reported only a
+total counts 0 here.
+
+#### `llm_cached_input_tokens` — LLM cached input tokens
+
+*Input tokens read from the provider's prompt cache*
+
+**Range:** tokens · **Direction:** no better direction
+
+$$
+\sum_{c \in L} \text{cache}(c)
+$$
+
+The part of the input tokens the provider served from its prompt cache. 0 when the provider has no
+cache or does not report it. Neither direction is better: they are already counted in the input tokens,
+and a larger share of them only means the same input cost less.
+
+#### `llm_reasoning_tokens` — LLM reasoning tokens
+
+*Output tokens spent on hidden reasoning*
+
+**Range:** tokens · **Direction:** lower is better
+
+$$
+\sum_{c \in L} \text{reason}(c)
+$$
+
+The part of the output tokens a reasoning model spent thinking before it answered. 0 for models that do
+not reason or providers that do not report it.
 
 #### `llm_cost_usd` — LLM cost (USD)
 
@@ -639,8 +707,8 @@ $$
 \sum_{c \in L,\ \text{cost}(c)\ \text{known}} \text{cost}(c)
 $$
 
-The summed estimated cost in US dollars of the calls whose price is known. Empty when no call has a
-price; a lower bound when only some do.
+The summed estimated cost in US dollars of the calls whose price is known. 0 without calls; empty when
+there are calls but none has a price; a lower bound when only some do.
 
 #### `llm_latency_mean` — LLM latency (s)
 
@@ -652,7 +720,7 @@ $$
 \frac{1}{\lvert L' \rvert} \sum_{c \in L'} \text{latency}(c), \qquad L' = \{c \in L : \text{latency known}\}
 $$
 
-The mean time a call took. Long latencies make the Assistant or the Opponent feel slow.
+The mean time a call took. Long latencies make the Assistant or the Opponent feel slow. 0 without calls.
 
 #### `llm_error_rate` — LLM error rate
 
@@ -664,7 +732,7 @@ $$
 \frac{\lvert \{c \in L : c\ \text{failed}\} \rvert}{\lvert L \rvert}
 $$
 
-The share of calls that raised an error. Empty without calls.
+The share of calls that raised an error. 0 without calls.
 
 #### `support_llm_calls` — Assistant LLM calls
 
@@ -676,7 +744,7 @@ $$
 \lvert L_a \rvert
 $$
 
-Calls made by the Assistant, including the autopilot.
+Calls made by the Assistant, including the autopilot. 0 for an Assistant that does not use a language model.
 
 #### `support_tokens` — Assistant tokens
 
@@ -690,6 +758,30 @@ $$
 
 Tokens used by the Assistant and the autopilot (see `llm_tokens`).
 
+#### `support_input_tokens` — Assistant input tokens
+
+*Input tokens of the Assistant's calls*
+
+**Range:** tokens · **Direction:** lower is better
+
+$$
+\sum_{c \in L_a} \text{in}(c)
+$$
+
+Input tokens of the Assistant and the autopilot (see `llm_input_tokens`).
+
+#### `support_output_tokens` — Assistant output tokens
+
+*Output tokens of the Assistant's calls*
+
+**Range:** tokens · **Direction:** lower is better
+
+$$
+\sum_{c \in L_a} \text{out}(c)
+$$
+
+Output tokens of the Assistant and the autopilot (see `llm_output_tokens`).
+
 #### `opponent_llm_calls` — Opponent LLM calls
 
 *Calls made by the opponent*
@@ -700,7 +792,7 @@ $$
 \lvert L_o \rvert
 $$
 
-Calls made by the Opponent (an LLM-based opponent agent).
+Calls made by the Opponent (an LLM-based opponent agent). 0 for an opponent that does not use a language model.
 
 #### `opponent_tokens` — Opponent tokens
 
@@ -713,6 +805,30 @@ $$
 $$
 
 Tokens used by the Opponent (see `llm_tokens`).
+
+#### `opponent_input_tokens` — Opponent input tokens
+
+*Input tokens of the opponent's calls*
+
+**Range:** tokens · **Direction:** lower is better
+
+$$
+\sum_{c \in L_o} \text{in}(c)
+$$
+
+Input tokens of the Opponent (see `llm_input_tokens`).
+
+#### `opponent_output_tokens` — Opponent output tokens
+
+*Output tokens of the opponent's calls*
+
+**Range:** tokens · **Direction:** lower is better
+
+$$
+\sum_{c \in L_o} \text{out}(c)
+$$
+
+Output tokens of the Opponent (see `llm_output_tokens`).
 
 ### `dynamics` — Negotiation dynamics
 

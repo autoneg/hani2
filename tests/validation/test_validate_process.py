@@ -117,39 +117,75 @@ def _llm(role, model, usage, cost, latency, error=None):
 
 def test_llm_usage_mixed_roles():
     recs = [_hdr(), {"t": 1, "k": "start", "human_index": 0},
-            # total_tokens (100) wins over prompt + completion (60 + 30 = 90)
-            _llm("support", "m1", {"prompt_tokens": 60, "completion_tokens": 30, "total_tokens": 100}, 0.01, 1.0),
+            # total_tokens (100) wins over prompt + completion (60 + 30 = 90); 40 of the 60 input tokens were cached
+            _llm("support", "m1", {"prompt_tokens": 60, "completion_tokens": 30, "total_tokens": 100,
+                                   "cached_tokens": 40}, 0.01, 1.0),
             # no total -> prompt + completion = 30 + 20 = 50
             _llm("support", "m1", {"prompt_tokens": 30, "completion_tokens": 20}, 0.02, 3.0),
+            # only a total: counts in the total, 0 in input and output
             _llm("autopilot", "m1", {"total_tokens": 10}, None, 2.0),
-            _llm("opponent", "m2", {"prompt_tokens": 200, "completion_tokens": 100, "total_tokens": 300}, 0.05, 4.0),
+            # a reasoning model: 60 of its 100 output tokens were reasoning
+            _llm("opponent", "m2", {"prompt_tokens": 200, "completion_tokens": 100, "total_tokens": 300,
+                                    "reasoning_tokens": 60}, 0.05, 4.0),
             # a failed call: no usage, no cost, no latency
             _llm("opponent", "m2", {}, None, None, error="boom"),
             _llm("judge", "m3", {"total_tokens": 7}, 0.005, 1.5),
             {"t": 9, "k": "end"}]
     # calls = 6.  tokens = 100 + 50 + 10 + 300 + 0 + 7 = 467.  cost = .01 + .02 + .05 + .005 = .085 (known only).
+    # input = 60 + 30 + 0 + 200 + 0 + 0 = 290.  output = 30 + 20 + 0 + 100 + 0 + 0 = 150.  cached = 40.  reasoning = 60.
     # latency mean over the 5 known = (1 + 3 + 2 + 4 + 1.5) / 5 = 2.3.  error rate = 1 / 6.
-    # Assistant = support + autopilot: 3 calls, 100 + 50 + 10 = 160 tokens.  Opponent: 2 calls, 300 tokens.
-    expected = {"llm_calls": 6, "llm_tokens": 467, "llm_cost_usd": 0.085, "llm_latency_mean": 2.3,
-                "llm_error_rate": 1 / 6, "support_llm_calls": 3, "support_tokens": 160,
-                "opponent_llm_calls": 2, "opponent_tokens": 300}
+    # Assistant = support + autopilot: 3 calls, 100 + 50 + 10 = 160 tokens, input 60 + 30 = 90, output 30 + 20 = 50.
+    # Opponent: 2 calls, 300 tokens, input 200, output 100.
+    expected = {"llm_calls": 6, "llm_tokens": 467, "llm_input_tokens": 290, "llm_output_tokens": 150,
+                "llm_cached_input_tokens": 40, "llm_reasoning_tokens": 60, "llm_cost_usd": 0.085,
+                "llm_latency_mean": 2.3, "llm_error_rate": 1 / 6,
+                "support_llm_calls": 3, "support_tokens": 160, "support_input_tokens": 90, "support_output_tokens": 50,
+                "opponent_llm_calls": 2, "opponent_tokens": 300, "opponent_input_tokens": 200,
+                "opponent_output_tokens": 100}
     out = evaluate_recording(Recording.from_records(recs), ["llm_usage"])
     assert not out["errors"]
     for k, v in expected.items():
         assert out["row"][k] == pytest.approx(v), k
 
 
+LLM_USAGE_COLUMNS = ("llm_calls", "llm_tokens", "llm_input_tokens", "llm_output_tokens", "llm_cached_input_tokens",
+                     "llm_reasoning_tokens", "llm_cost_usd", "llm_latency_mean", "llm_error_rate",
+                     "support_llm_calls", "support_tokens", "support_input_tokens", "support_output_tokens",
+                     "opponent_llm_calls", "opponent_tokens", "opponent_input_tokens", "opponent_output_tokens")
+
+
 def test_llm_usage_no_calls():
-    # No calls: counts and tokens are 0; cost, latency and error rate are undefined (empty).
-    expected = {"llm_calls": 0, "llm_tokens": 0, "llm_cost_usd": None, "llm_latency_mean": None,
-                "llm_error_rate": None, "support_llm_calls": 0, "support_tokens": 0,
-                "opponent_llm_calls": 0, "opponent_tokens": 0}
+    # No language model anywhere: every column is 0.
     row = _ev([_hdr(), {"t": 1, "k": "end"}], ["llm_usage"])
-    for k, v in expected.items():
-        if v is None:
-            assert row.get(k) is None, k
-        else:
-            assert row[k] == v, k
+    for k in LLM_USAGE_COLUMNS:
+        assert row[k] == 0, k
+
+
+def test_llm_usage_a_role_without_a_model_scores_zero():
+    # Only the opponent uses a model: every Assistant column is 0.
+    recs = [_hdr(), {"t": 1, "k": "start", "human_index": 0},
+            _llm("opponent", "m2", {"prompt_tokens": 200, "completion_tokens": 100}, None, 4.0),
+            {"t": 9, "k": "end"}]
+    row = _ev(recs, ["llm_usage"])
+    assert all(row[k] == 0 for k in LLM_USAGE_COLUMNS if k.startswith("support_"))
+    assert (row["opponent_input_tokens"], row["opponent_output_tokens"], row["opponent_tokens"]) == (200, 100, 300)
+    assert row["llm_cost_usd"] is None  # a call without a known price: unknown, not free
+
+
+def test_usage_of_reads_every_providers_shape():
+    from types import SimpleNamespace as NS
+
+    from hani2.recording.recorder import usage_of
+
+    # OpenAI (and litellm's normalised reply): details objects
+    openai = NS(prompt_tokens=120, completion_tokens=80, total_tokens=200,
+                prompt_tokens_details=NS(cached_tokens=100), completion_tokens_details=NS(reasoning_tokens=50))
+    assert usage_of(openai) == {"prompt_tokens": 120, "completion_tokens": 80, "total_tokens": 200,
+                                "cached_tokens": 100, "reasoning_tokens": 50}
+    # Anthropic's cache field, as a dict; no details
+    assert usage_of({"prompt_tokens": 10, "completion_tokens": 5, "cache_read_input_tokens": 8}) == \
+        {"prompt_tokens": 10, "completion_tokens": 5, "cached_tokens": 8}
+    assert usage_of(None) == {} and usage_of(NS(prompt_tokens=None, prompt_tokens_details=None)) == {}
 
 
 # =========================================================================== #

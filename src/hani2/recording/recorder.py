@@ -564,6 +564,35 @@ def on_log_event(session_id: str | None, event_type: str, fields: dict) -> None:
         r.event(event_type, **fields)
 
 
+def _field(obj: Any, key: str) -> Any:
+    return obj.get(key) if isinstance(obj, dict) else getattr(obj, key, None)
+
+
+def usage_of(u: Any) -> dict:
+    """The token counts of a reply's ``usage`` in OpenAI's terms: ``prompt_tokens`` (input),
+    ``completion_tokens`` (output), ``total_tokens``, and, when the provider reports them,
+    ``cached_tokens`` (input read from the provider's prompt cache, ``prompt_tokens_details.cached_tokens``
+    or Anthropic's ``cache_read_input_tokens``) and ``reasoning_tokens`` (hidden reasoning, part of the
+    output: ``completion_tokens_details.reasoning_tokens``)."""
+    out: dict[str, int] = {}
+    if u is None:
+        return out
+
+    def put(key: str, v: Any) -> None:
+        try:
+            if v is not None and not isinstance(v, bool):
+                out[key] = int(v)
+        except (TypeError, ValueError):
+            pass
+
+    for k in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        put(k, _field(u, k))
+    cached = _field(_field(u, "prompt_tokens_details"), "cached_tokens")
+    put("cached_tokens", cached if cached is not None else _field(u, "cache_read_input_tokens"))
+    put("reasoning_tokens", _field(_field(u, "completion_tokens_details"), "reasoning_tokens"))
+    return out
+
+
 def record_llm_call(kwargs: dict, resp: Any, latency: float, error: str | None = None) -> None:
     """Called for every language-model call (see :mod:`hani2.llm_logging`)."""
     r = current()
@@ -580,12 +609,7 @@ def record_llm_call(kwargs: dict, resp: Any, latency: float, error: str | None =
                     tool_calls = [{"name": tc.function.name, "arguments": tc.function.arguments} for tc in tcs]
             except Exception:
                 content = str(resp)
-            u = getattr(resp, "usage", None)
-            if u is not None:
-                for k in ("prompt_tokens", "completion_tokens", "total_tokens"):
-                    v = getattr(u, k, None) if not isinstance(u, dict) else u.get(k)
-                    if v is not None:
-                        usage[k] = int(v)
+            usage = usage_of(getattr(resp, "usage", None))
             hidden = getattr(resp, "_hidden_params", None) or {}
             if isinstance(hidden, dict) and isinstance(hidden.get("response_cost"), (int, float)):
                 cost = float(hidden["response_cost"])  # e.g. what a harness reported

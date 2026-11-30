@@ -175,6 +175,8 @@ def test_actor_attribution_and_llm_calls():
 
     class _U:
         prompt_tokens, completion_tokens, total_tokens = 10, 5, 15
+        prompt_tokens_details = type("P", (), {"cached_tokens": 4})()
+        completion_tokens_details = type("Q", (), {"reasoning_tokens": 2})()
 
     class _Resp:
         usage = _U()
@@ -205,6 +207,10 @@ def test_actor_attribution_and_llm_calls():
 
     row = evaluate_recording(r, ["llm_usage", "system_use"])["row"]
     assert row["llm_calls"] == 2 and row["llm_tokens"] == 30 and row["support_llm_calls"] == 2
+    assert (row["llm_input_tokens"], row["llm_output_tokens"]) == (20, 10)
+    assert (row["llm_cached_input_tokens"], row["llm_reasoning_tokens"]) == (8, 4)
+    assert (row["support_input_tokens"], row["support_output_tokens"]) == (20, 10)
+    assert row["opponent_llm_calls"] == row["opponent_tokens"] == row["opponent_input_tokens"] == 0  # no LLM opponent
     assert row["actions_by_agent"] == 0.5 and row["n_suggestions"] == 1
 
 

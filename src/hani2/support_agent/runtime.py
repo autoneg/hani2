@@ -1668,8 +1668,12 @@ def _harness_response(reply: Any) -> Any:
     from types import SimpleNamespace
 
     u = reply.usage or {}
-    usage = SimpleNamespace(prompt_tokens=int(u.get("input_tokens", 0)), completion_tokens=int(u.get("output_tokens", 0)),
-                            total_tokens=int(u.get("input_tokens", 0)) + int(u.get("output_tokens", 0)))
+    usage = {"prompt_tokens": int(u.get("input_tokens", 0)), "completion_tokens": int(u.get("output_tokens", 0)),
+             "total_tokens": int(u.get("input_tokens", 0)) + int(u.get("output_tokens", 0))}
+    if u.get("cache_read_input_tokens") is not None:
+        usage["cache_read_input_tokens"] = int(u["cache_read_input_tokens"])
+    if u.get("reasoning_tokens") is not None:
+        usage["completion_tokens_details"] = {"reasoning_tokens": int(u["reasoning_tokens"])}
     calls = [SimpleNamespace(function=SimpleNamespace(name=c.name, arguments=json.dumps(c.arguments, default=str)))
              for c in reply.calls]
     return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=reply.text, tool_calls=calls or None))],

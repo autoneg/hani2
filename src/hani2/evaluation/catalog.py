@@ -198,8 +198,10 @@ _validated(_O + "test_task_success_all_components_hold", "task_success", "task_t
 _validated(_O + "test_condition_team_human_acts_only", "oracle", "opponent_info_tools", "autopilot_share")
 _validated(_P + "test_length_trace_without_result_fields", "n_offers", "n_human_offers", "n_opponent_offers",
            "n_steps", "relative_time", "negotiation_seconds", "session_seconds", "n_text_messages")
-_validated(_P + "test_llm_usage_mixed_roles", "llm_calls", "llm_tokens", "llm_cost_usd", "llm_latency_mean",
-           "llm_error_rate", "support_llm_calls", "support_tokens", "opponent_llm_calls", "opponent_tokens")
+_validated(_P + "test_llm_usage_mixed_roles", "llm_calls", "llm_tokens", "llm_input_tokens", "llm_output_tokens",
+           "llm_cached_input_tokens", "llm_reasoning_tokens", "llm_cost_usd", "llm_latency_mean", "llm_error_rate",
+           "support_llm_calls", "support_tokens", "support_input_tokens", "support_output_tokens",
+           "opponent_llm_calls", "opponent_tokens", "opponent_input_tokens", "opponent_output_tokens")
 _validated(_P + "test_dynamics_documented_example", *(f"{s}_move_{t}" for s in ("human", "opponent") for t in
            ("silent", "nice", "fortunate", "unfortunate", "concession", "selfish")), "human_concession",
            "human_offer_pareto_distance", "tom_reflect_index", "tom_other_trend")

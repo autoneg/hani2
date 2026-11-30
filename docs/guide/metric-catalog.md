@@ -5,7 +5,7 @@
 
 Every measure HANI2 computes for a negotiation, in groups of similar measures: what it measures, its range and direction, whether a score can use it, and whether its implementation is validated (✓). The same groups and marks appear in the app: in the score builder's criteria picker and its Zero if rule, the leaderboard's sort and column choices and the board settings. How each measure is calculated, with formulas and worked examples, is in the [Metric reference](metrics.md); defaults for scores are in the [Criteria and scores reference](criteria.md). The questionnaires a study can use are listed in [Questionnaires](questionnaires.md).
 
-190 numeric measures of 25 metrics; 155 are validated.
+198 numeric measures of 25 metrics; 163 are validated.
 
 | Group | Measures | Validated | What it holds |
 | --- | --- | --- | --- |
@@ -20,7 +20,7 @@ Every measure HANI2 computes for a negotiation, in groups of similar measures: w
 | [Questionnaires (subjective)](#group-subjective) | 23 | 23 | The participant's own answers: questionnaire scales and items, after each negotiation or after the session. |
 | [Language-model judgements](#group-judge) | 33 | 0 | Ratings and checks by a language-model judge: the Assistant, the opponent and the human, natural-language assertions, error review. |
 | [Combined scores](#group-scores) | 14 | 14 | Scores that combine criteria into one number in [0, 1]: the built-in HAN and HI scores and the project's own. |
-| [LLM usage and cost](#group-cost) | 9 | 9 | Language-model calls, tokens, cost, latency and errors of the Assistant and the opponent. |
+| [LLM usage and cost](#group-cost) | 17 | 17 | Language-model calls, tokens, cost, latency and errors of the Assistant and the opponent. |
 | [Simulated participants](#group-simulation) | 6 | 6 | Measures of games played by a simulated participant (persona): goal met, valid trial, conformance. |
 | [Scenario and condition](#group-context) | 8 | 8 | What describes the game rather than measures it: scenario statistics, difficulty factors, the ablation condition, practice. |
 
@@ -322,14 +322,22 @@ Language-model calls, tokens, cost, latency and errors of the Assistant and the 
 | Measure | Title | What it measures | Range | Direction | Score | Validated | Metric |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `llm_calls` | LLM calls | Language-model calls during the negotiation | count | none | with a direction | <abbr title="validated against a hand-computed example: tests/validation/test_validate_process.py::test_llm_usage_mixed_roles">✓</abbr> | [`llm_usage`](metrics.md) |
-| `llm_tokens` | LLM tokens | Prompt + completion tokens (energy / climate proxy) | tokens | lower | yes | <abbr title="validated against a hand-computed example: tests/validation/test_validate_process.py::test_llm_usage_mixed_roles">✓</abbr> | [`llm_usage`](metrics.md) |
+| `llm_tokens` | LLM tokens | Input + output tokens (energy / climate proxy) | tokens | lower | yes | <abbr title="validated against a hand-computed example: tests/validation/test_validate_process.py::test_llm_usage_mixed_roles">✓</abbr> | [`llm_usage`](metrics.md) |
+| `llm_input_tokens` | LLM input tokens | Tokens sent to the model (prompt tokens) | tokens | lower | yes | <abbr title="validated against a hand-computed example: tests/validation/test_validate_process.py::test_llm_usage_mixed_roles">✓</abbr> | [`llm_usage`](metrics.md) |
+| `llm_output_tokens` | LLM output tokens | Tokens the model generated (completion tokens) | tokens | lower | yes | <abbr title="validated against a hand-computed example: tests/validation/test_validate_process.py::test_llm_usage_mixed_roles">✓</abbr> | [`llm_usage`](metrics.md) |
+| `llm_cached_input_tokens` | LLM cached input tokens | Input tokens read from the provider's prompt cache | tokens | none | with a direction | <abbr title="validated against a hand-computed example: tests/validation/test_validate_process.py::test_llm_usage_mixed_roles">✓</abbr> | [`llm_usage`](metrics.md) |
+| `llm_reasoning_tokens` | LLM reasoning tokens | Output tokens spent on hidden reasoning | tokens | lower | yes | <abbr title="validated against a hand-computed example: tests/validation/test_validate_process.py::test_llm_usage_mixed_roles">✓</abbr> | [`llm_usage`](metrics.md) |
 | `llm_cost_usd` | LLM cost (USD) | Estimated cost of every call (when the provider's price is known) | US dollars | lower | yes | <abbr title="validated against a hand-computed example: tests/validation/test_validate_process.py::test_llm_usage_mixed_roles">✓</abbr> | [`llm_usage`](metrics.md) |
 | `llm_latency_mean` | LLM latency (s) | Mean seconds per call | seconds | lower | yes | <abbr title="validated against a hand-computed example: tests/validation/test_validate_process.py::test_llm_usage_mixed_roles">✓</abbr> | [`llm_usage`](metrics.md) |
 | `llm_error_rate` | LLM error rate | Share of calls that failed | [0, 1] | lower | yes | <abbr title="validated against a hand-computed example: tests/validation/test_validate_process.py::test_llm_usage_mixed_roles">✓</abbr> | [`llm_usage`](metrics.md) |
 | `support_llm_calls` | Assistant LLM calls | Calls made by the Assistant | count | none | with a direction | <abbr title="validated against a hand-computed example: tests/validation/test_validate_process.py::test_llm_usage_mixed_roles">✓</abbr> | [`llm_usage`](metrics.md) |
 | `support_tokens` | Assistant tokens | Tokens used by the Assistant | tokens | lower | yes | <abbr title="validated against a hand-computed example: tests/validation/test_validate_process.py::test_llm_usage_mixed_roles">✓</abbr> | [`llm_usage`](metrics.md) |
+| `support_input_tokens` | Assistant input tokens | Input tokens of the Assistant's calls | tokens | lower | yes | <abbr title="validated against a hand-computed example: tests/validation/test_validate_process.py::test_llm_usage_mixed_roles">✓</abbr> | [`llm_usage`](metrics.md) |
+| `support_output_tokens` | Assistant output tokens | Output tokens of the Assistant's calls | tokens | lower | yes | <abbr title="validated against a hand-computed example: tests/validation/test_validate_process.py::test_llm_usage_mixed_roles">✓</abbr> | [`llm_usage`](metrics.md) |
 | `opponent_llm_calls` | Opponent LLM calls | Calls made by the opponent | count | none | with a direction | <abbr title="validated against a hand-computed example: tests/validation/test_validate_process.py::test_llm_usage_mixed_roles">✓</abbr> | [`llm_usage`](metrics.md) |
 | `opponent_tokens` | Opponent tokens | Tokens used by the opponent | tokens | lower | yes | <abbr title="validated against a hand-computed example: tests/validation/test_validate_process.py::test_llm_usage_mixed_roles">✓</abbr> | [`llm_usage`](metrics.md) |
+| `opponent_input_tokens` | Opponent input tokens | Input tokens of the opponent's calls | tokens | lower | yes | <abbr title="validated against a hand-computed example: tests/validation/test_validate_process.py::test_llm_usage_mixed_roles">✓</abbr> | [`llm_usage`](metrics.md) |
+| `opponent_output_tokens` | Opponent output tokens | Output tokens of the opponent's calls | tokens | lower | yes | <abbr title="validated against a hand-computed example: tests/validation/test_validate_process.py::test_llm_usage_mixed_roles">✓</abbr> | [`llm_usage`](metrics.md) |
 
 ### Simulated participants {#group-simulation}
 

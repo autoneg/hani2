@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+**LLM cost in neutral terms.** The `llm_usage` metric now reports tokens the way every provider bills
+them: `llm_input_tokens` and `llm_output_tokens`, the cached part of the input
+(`llm_cached_input_tokens`) and the reasoning part of the output (`llm_reasoning_tokens`). It also
+gives input and output tokens for the Assistant (`support_input_tokens`, `support_output_tokens`)
+and the opponent (`opponent_input_tokens`, `opponent_output_tokens`). Recordings now store cached
+and reasoning tokens with every call. An Assistant or opponent that uses no language model scores 0
+on every column of its role. A session without any call scores 0 everywhere, including cost,
+latency and error rate, which used to be empty.
+
 **Simulated past negotiations** give the Assistant knowledge the human lacks.
 
 - **Six independent conditions:** your side's and the opponent's preferences and values on
