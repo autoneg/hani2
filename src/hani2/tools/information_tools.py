@@ -458,40 +458,10 @@ class RelatedNegotiationsTool(Tool):
         return comps
 
     def _utility_plot(self, rec: dict, offers: list, own: str, other: str) -> ui.Component:
-        from hani2.past_negotiations import ufun_from_data
+        from hani2.past_negotiations import utility_figure
 
-        fig = go.Figure()
         os_ = self.session.scenario.outcome_space if self.session.scenario is not None else None
-        uf = rec.get("ufuns") or {}
-        a, b = ufun_from_data(uf.get(own), os_), ufun_from_data(uf.get(other), os_)
-        if a is not None and b is not None:
-            try:
-                outs = list(os_.enumerate_or_sample(max_cardinality=3000))
-                fig.add_trace(go.Scatter(x=[float(b(o)) for o in outs], y=[float(a(o)) for o in outs], mode="markers",
-                                         name="Outcomes", marker=dict(color="rgba(128,128,128,0.4)", size=4),
-                                         hoverinfo="skip"))
-            except Exception:  # noqa: BLE001
-                pass
-        for who, color in (("Your side", HUMAN_COLOR), ("Opponent", AGENT_COLOR)):
-            pts = [o for o in offers if self._who(rec, o.get("by")) == who]
-            if pts:
-                fig.add_trace(go.Scatter(x=[(o.get("utilities") or {}).get(other) for o in pts],
-                                         y=[(o.get("utilities") or {}).get(own) for o in pts],
-                                         mode="lines+markers", name=f"{who}'s offers", line=dict(color=color),
-                                         text=[f"round {int(o['step']) + 1}" for o in pts]))
-        if rec.get("agreement"):
-            u = rec.get("utilities") or {}
-            fig.add_trace(go.Scatter(x=[u.get(other)], y=[u.get(own)], mode="markers", name="Agreement",
-                                     marker=dict(color="#22c55e", size=14, symbol="star")))
-        rv = rec.get("reserved_values") or {}
-        fig.update_layout(**base_layout(380, xaxis_title=f"Opponent ({other}) utility",
-                                        yaxis_title=f"Your side ({own}) utility"))
-        if rv.get(own) is not None:
-            fig.add_hline(y=float(rv[own]), line_dash="dot", line_color=HUMAN_COLOR)
-        if rv.get(other) is not None:
-            fig.add_vline(x=float(rv[other]), line_dash="dot", line_color=AGENT_COLOR)
-        return ui.card(ui.plot(fig), title=f"{rec['id']} in utility space",
-                       collapsible=False)
+        return ui.card(ui.plot(utility_figure(os_, rec, own, other)), title=f"{rec['id']} in utility space")
 
     def on_action(self, action: str, payload: dict[str, Any]) -> None:
         if action == "pick":

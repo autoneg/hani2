@@ -474,3 +474,56 @@ def generate_for(scenario: Any, settings: dict, *, roles: list[str] | None = Non
     c["roles"] = roles
     c["count"] = len(out)
     return out, c
+
+
+def utility_figure(os_: Any, rec: dict, own: str, other: str, height: int = 380):
+    """A past negotiation in utility space (a Plotly figure): every outcome by the past parties'
+    own functions (when the record keeps them), each side's offers, the agreement and the values on
+    disagreement (dotted). Your side (``own``) up, the opponent across."""
+    import plotly.graph_objects as go
+
+    from hani2.tools.plotting import AGENT_COLOR, HUMAN_COLOR, base_layout
+
+    fig = go.Figure()
+    uf = rec.get("ufuns") or {}
+    a, b = ufun_from_data(uf.get(own), os_), ufun_from_data(uf.get(other), os_)
+    if a is not None and b is not None:
+        try:
+            outs = list(os_.enumerate_or_sample(max_cardinality=3000))
+            fig.add_trace(go.Scatter(x=[float(b(o)) for o in outs], y=[float(a(o)) for o in outs], mode="markers",
+                                     name="Outcomes", marker=dict(color="rgba(128,128,128,0.4)", size=4),
+                                     hoverinfo="skip"))
+        except Exception:  # noqa: BLE001
+            pass
+    offers = [o for o in rec.get("offers") or [] if o.get("offer") is not None]
+    for who, color, mine in (("Your side", HUMAN_COLOR, True), ("Opponent", AGENT_COLOR, False)):
+        pts = [o for o in offers if (str(o.get("by")) == own) == mine]
+        if pts:
+            fig.add_trace(go.Scatter(x=[(o.get("utilities") or {}).get(other) for o in pts],
+                                     y=[(o.get("utilities") or {}).get(own) for o in pts],
+                                     mode="lines+markers", name=f"{who}'s offers", line=dict(color=color),
+                                     text=[f"round {int(o['step']) + 1}" for o in pts]))
+    if rec.get("agreement"):
+        u = rec.get("utilities") or {}
+        fig.add_trace(go.Scatter(x=[u.get(other)], y=[u.get(own)], mode="markers", name="Agreement",
+                                 marker=dict(color="#22c55e", size=14, symbol="star")))
+    fig.update_layout(**base_layout(height, xaxis_title=f"Opponent ({other}) utility",
+                                    yaxis_title=f"Your side ({own}) utility"))
+    rv = rec.get("reserved_values") or {}
+    if rv.get(own) is not None:
+        fig.add_hline(y=float(rv[own]), line_dash="dot", line_color=HUMAN_COLOR)
+    if rv.get(other) is not None:
+        fig.add_vline(x=float(rv[other]), line_dash="dot", line_color=AGENT_COLOR)
+    return fig
+
+
+def agent_options() -> list[str]:
+    """Negotiators to offer in the explorer's agent choices."""
+    names = list(STANDARD_AGENTS)
+    try:
+        from hani2.support_agent.autopilot import all_autopilot_negotiators
+
+        names += [n for n in all_autopilot_negotiators() if n not in names]
+    except Exception:  # noqa: BLE001
+        pass
+    return names
