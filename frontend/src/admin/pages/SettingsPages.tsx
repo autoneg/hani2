@@ -484,6 +484,9 @@ export const ASSISTANT_GROUPS: FieldGroup[] = [
       { id: "assistant-temperature", path: "temperature", label: "Temperature", type: "stepper", min: 0, max: 2, step: 0.1 },
       { id: "assistant-max-tokens", path: "max_tokens", label: "Max tokens", type: "stepper", min: 16, step: 100 },
       { id: "assistant-tool-steps", path: "max_tool_iterations", label: "Tool steps per turn", type: "stepper", min: 1, max: 50 },
+      { id: "assistant-prompt-compact", path: "prompt.compact_state", label: "Compact negotiation state", hint: "Send the negotiation state to the model as one-line JSON instead of indented JSON (fewer tokens)", type: "toggle", keywords: "prompt budget tokens compact state" },
+      { id: "assistant-prompt-keep-states", path: "prompt.keep_states", label: "State snapshots kept", hint: "Keep only the last N negotiation-state snapshots in the conversation sent to the model; older ones become a one-line note. 0 keeps all (the input then grows with every turn)", type: "stepper", min: 0, max: 50, step: 1, keywords: "prompt budget tokens state snapshots history" },
+      { id: "assistant-prompt-short-tools", path: "prompt.short_tool_descriptions", label: "Short function descriptions", hint: "Cut every function and parameter description to its first sentence (fewer tokens per request)", type: "toggle", keywords: "prompt budget tokens function tool descriptions" },
     ],
   },
   {

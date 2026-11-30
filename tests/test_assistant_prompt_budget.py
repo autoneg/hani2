@@ -5,8 +5,10 @@ from hani2.support_agent.runtime import STATE_HEADER, STATE_OMITTED, STATE_SEPAR
 from hani2.testing import make_session
 
 
-def _agent(prompt: dict | None = None):
-    s = make_session(agent_class="", assistant_settings={"prompt": prompt} if prompt else None)
+def _agent(prompt: dict | None = None, **settings):
+    if prompt:
+        settings["prompt"] = prompt
+    s = make_session(agent_class="", assistant_settings=settings or None)
     return s.support_agent
 
 
@@ -46,7 +48,7 @@ def test_keep_states_replaces_older_snapshots_but_keeps_their_text():
 
 
 def test_short_tool_descriptions_are_shorter_and_keep_every_function():
-    a = _agent({"short_tool_descriptions": True})
+    a = _agent({"short_tool_descriptions": True}, function_schemas="all")  # every schema in full
     full = a.dispatcher.schemas()
     short = a._prompt_tools(full)
     assert [t["function"]["name"] for t in short] == [t["function"]["name"] for t in full]
