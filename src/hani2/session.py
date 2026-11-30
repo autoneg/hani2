@@ -2950,6 +2950,8 @@ class NegotiationSession:
             tl = self.mechanism.nmi.time_limit if self.mechanism else None
             self.deadline = (time.time() + float(tl)) if tl and tl != float("inf") else None
         self._mark_paired_used()
+        if self.match is not None:
+            self._start_past_negotiations(None)  # a person: the run-time opponent cannot play them
         if self.recorder is not None:
             self.recorder.start()
         self._add_tools("start")
@@ -3539,6 +3541,16 @@ class NegotiationSession:
             agent.attach(self)
         self.ss["opponent_user"] = None
         self._finish_make_mechanism(scenario, hi, agent, human_name)
+        self._start_past_negotiations(partner)
+
+    def _start_past_negotiations(self, partner: Any) -> None:
+        """Play this round's run-time past negotiations in the background (see :mod:`hani2.past_runtime`)."""
+        try:
+            from hani2 import past_runtime
+
+            past_runtime.start(self, partner)
+        except Exception:  # noqa: BLE001 - never stop a round for this
+            traceback.print_exc()
 
     def _mechanism_params(self) -> dict[str, Any]:
         """The negotiation's mechanism parameters (admin settings and the round's time limit)."""

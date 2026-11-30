@@ -77,7 +77,9 @@ PAST_FILE = "_past_negotiations.yaml"
 #: what a party may know of the human's preferences
 PARTS = ("full", "weights", "values", "none")
 AUDIENCES = ("human", "assistant", "both", "none")
-PREFERENCE_MODES = ("similar", "same", "different")
+PREFERENCE_MODES = ("similar", "same", "any", "different")  # "different" is the old name of "any"
+#: who gets the Related Negotiations tool (see hani2.tools.information_tools.RelatedNegotiationsTool)
+TOOL_AUDIENCES = ("admins", "everyone")
 #: actions that can be kept for the human (``control.human_only_actions``)
 ACTIONS = ("send", "accept", "end")
 DEFAULT_NEGOTIATORS = ["BoulwareTBNegotiator", "LinearTBNegotiator", "ConcederTBNegotiator",
@@ -86,12 +88,30 @@ DEFAULT_NEGOTIATORS = ["BoulwareTBNegotiator", "LinearTBNegotiator", "ConcederTB
 #: The defaults: the human and the Assistant know the same things (nothing is split).
 DEFAULTS: dict[str, Any] = {
     "past_negotiations": {
+        # the on/off switch: True uses past negotiations (``count`` of them, 10 when it is 0), False
+        # none at all; None: ``count`` decides
+        "enabled": None,
         # how many past negotiations exist for every scenario (0: none)
         "count": 0,
         # how the past parties' preferences relate to this negotiation's: similar | same | different
         "preferences": "similar",
         # the same for the opponent's side only (None: as "preferences")
         "opponent_preferences": None,
+        # the same for the participant's side only (None: as "preferences")
+        "self_preferences": None,
+        # the values on disagreement: same | similar | any (None: same with the same preferences, else similar)
+        "self_reserved": None,
+        "opponent_reserved": None,
+        # who negotiated for each side: {"mode": same | variable | runtime, "agent": ..., "agents": [...]}
+        # (None: variable, from "negotiators"); see hani2.past_negotiations
+        "self_agent": None,
+        "opponent_agent": None,
+        # what a record keeps: full (every message with its text) | offers (only the offers)
+        "keep": "full",
+        # who gets the Related Negotiations tool: admins | everyone
+        "tool": "admins",
+        # whether that tool shows the opponent's utilities and value on disagreement to non-admins
+        "tool_opponent": False,
         # how far "similar" preferences move (0: the same, 1: very different)
         "noise": 0.25,
         # the share the human gets (0: all go to the Assistant, 1: all to the human)
@@ -163,9 +183,22 @@ def resolve_settings(raw: dict | None) -> dict:
         p["count"] = max(0, int(p.get("count") or 0))
     except (TypeError, ValueError):
         p["count"] = 0
-    for key in ("preferences", "opponent_preferences"):
+    if isinstance(p.get("enabled"), str):
+        p["enabled"] = p["enabled"].strip().lower() in ("1", "true", "yes", "on")
+    if p.get("enabled") is True and p["count"] == 0:
+        from hani2.past_negotiations import DEFAULT_COUNT
+
+        p["count"] = DEFAULT_COUNT
+    elif p.get("enabled") is False:
+        p["count"] = 0
+    for key in ("preferences", "opponent_preferences", "self_preferences", "self_reserved", "opponent_reserved"):
         if p.get(key) is not None and p[key] not in PREFERENCE_MODES:
             p[key] = DEFAULTS["past_negotiations"].get(key)
+    if p.get("keep") not in ("full", "offers"):
+        p["keep"] = "full"
+    if p.get("tool") not in TOOL_AUDIENCES:
+        p["tool"] = "admins"
+    p["tool_opponent"] = bool(p.get("tool_opponent"))
     p["noise"] = _clamp(p.get("noise"), 0.0, 1.0, DEFAULTS["past_negotiations"]["noise"])
     p["human_share"] = _clamp(p.get("human_share"), 0.0, 1.0, 0.5)
     if p.get("utilities") not in ("own", "both", "none"):
@@ -305,7 +338,7 @@ def perturb_ufun(ufun: Any, mode: str, noise: float, rng: np.random.Generator) -
     rv = float(getattr(ufun, "reserved_value", 0.0) or 0.0)
     if not math.isfinite(rv):
         rv = 0.0
-    different = mode == "different"
+    different = mode in ("different", "any")
     if is_additive(ufun):
         issues = list(os_.issues)
         w = np.array([float(x) for x in ufun.weights], dtype=float)
@@ -391,82 +424,27 @@ def _offer_dict(issues: list, outcome: Any) -> dict[str, Any] | None:
     return {str(i.name): _jsonable(v) for i, v in zip(issues, outcome)}
 
 
-def simulate_past_negotiations(scenario: Any, settings: dict, *, seed_text: str = "") -> list[dict[str, Any]]:
+def simulate_past_negotiations(scenario: Any, settings: dict, *, seed_text: str = "",
+                               runtime: dict | None = None, self_runner: Any = None) -> list[dict[str, Any]]:
     """Simulate ``settings["count"]`` past negotiations of ``scenario`` (the
-    ``past_negotiations`` settings). Each one is played by two negmas
-    negotiators with preferences related to the scenario's (see
-    :func:`perturb_ufun`). Deterministic for a given ``seed_text`` and settings.
+    ``past_negotiations`` settings) under its six conditions (see :mod:`hani2.past_negotiations`);
+    ``settings["human_role"]`` is the participant's role ("your side"). Deterministic for a given
+    ``seed_text``, settings and run-time agents (``runtime``). A record is plain data, keyed by
+    role names (see :func:`hani2.past_negotiations.generate`)."""
+    from hani2.past_negotiations import generate
 
-    A record is plain data, keyed by role names::
-
-        {"id": "P1", "roles": [r0, r1], "styles": {r0: ..., r1: ...},
-         "preferences": "similar", "n_steps": 20, "steps": 12,
-         "agreement": {issue: value} | None, "utilities": {r0: u, r1: u},
-         "reserved_values": {r0: rv, r1: rv},
-         "offers": [{"step": 0, "by": r0, "offer": {...}, "utilities": {r0: u, r1: u}}, ...]}
-    """
-    from negmas import SAOMechanism
-
-    count = int(settings.get("count") or 0)
-    if count <= 0 or scenario is None:
-        return []
-    os_ = scenario.outcome_space
-    issues = list(os_.issues)
-    ufuns = list(scenario.ufuns)
-    roles = [str(u.name) for u in ufuns]
-    mode = settings.get("preferences") or "similar"
-    opp_mode = settings.get("opponent_preferences") or mode
-    noise = float(settings.get("noise", 0.25))
-    n_steps = int(settings.get("n_steps") or 20)
-    names = [n for n in settings.get("negotiators") or DEFAULT_NEGOTIATORS if _negotiator_class(n) is not None] \
-        or list(DEFAULT_NEGOTIATORS)
-    base = stable_seed(seed_text, settings.get("seed", 0), mode, opp_mode, noise, n_steps, count)
-    out: list[dict[str, Any]] = []
-    for k in range(count):
-        rng = np.random.default_rng(base + k)
-        # side 0 / 1 use the mode of "the human's side" / "the opponent's side" only when we know which
-        # side the human plays; records are role-keyed, so "opponent_preferences" applies to every role
-        # but the first one listed in settings["human_role"] (set by build_state)
-        human_role = settings.get("human_role")
-        past = [perturb_ufun(u, (mode if (human_role is None or u.name == human_role) else opp_mode), noise, rng)
-                for u in ufuns]
-        picks = [names[int(rng.integers(len(names)))] for _ in ufuns]
-        try:
-            m = SAOMechanism(outcome_space=os_, n_steps=n_steps, name=f"past-{k + 1}")
-            for r, u, cname in zip(roles, past, picks):
-                m.add(_negotiator_class(cname)(name=r), ufun=u)
-            m.run()
-        except Exception:  # noqa: BLE001
-            traceback.print_exc()
-            continue
-        ids = {n.id: str(n.name) for n in m.negotiators}
-        offers = []
-        for row in m.extended_trace:
-            step, nid, outcome = row[0], row[1], row[2]
-            if outcome is None:
-                continue
-            offers.append({"step": int(step), "by": ids.get(nid, str(nid)), "offer": _offer_dict(issues, outcome),
-                           "utilities": {r: round(float(u(outcome)), 4) for r, u in zip(roles, past)}})
-        agreement = m.agreement
-        out.append({
-            "id": f"P{k + 1}",
-            "roles": roles,
-            "styles": {r: _style(c) for r, c in zip(roles, picks)},
-            "preferences": {r: (mode if (human_role is None or r == human_role) else opp_mode) for r in roles},
-            "n_steps": n_steps,
-            "steps": int(m.state.step),
-            "agreement": _offer_dict(issues, agreement),
-            "utilities": {r: round(float(u(agreement)), 4) for r, u in zip(roles, past)},
-            "reserved_values": {r: round(float(getattr(u, "reserved_value", 0.0) or 0.0), 4) for r, u in zip(roles, past)},
-            "offers": offers,
-        })
-    return out
+    return generate(scenario, settings, self_role=settings.get("human_role"), seed_text=seed_text,
+                    runtime=runtime, self_runner=self_runner)
 
 
-def load_past_file(folder: str | Path | None) -> list[dict[str, Any]] | None:
-    """The past negotiations in a scenario folder's ``_past_negotiations.yaml``
-    (``None`` when it has none). The file is a list of records (see
-    :func:`simulate_past_negotiations`) or ``{"negotiations": [...]}``."""
+def load_past_conditions(folder: str | Path | None) -> dict[str, Any] | None:
+    """The conditions a scenario folder's past negotiations were generated under (``conditions`` of
+    its ``_past_negotiations.yaml``; ``None`` when it has none or a plain list)."""
+    data = _read_past(folder)
+    return dict(data["conditions"]) if isinstance(data, dict) and isinstance(data.get("conditions"), dict) else None
+
+
+def _read_past(folder: str | Path | None) -> Any:
     if not folder:
         return None
     f = Path(folder) / PAST_FILE
@@ -475,10 +453,17 @@ def load_past_file(folder: str | Path | None) -> list[dict[str, Any]] | None:
     import yaml
 
     try:
-        data = yaml.safe_load(f.read_text(encoding="utf-8"))
+        return yaml.safe_load(f.read_text(encoding="utf-8"))
     except Exception as e:  # noqa: BLE001
         print(f"[hani2] could not read {f}: {e!r}")
         return None
+
+
+def load_past_file(folder: str | Path | None) -> list[dict[str, Any]] | None:
+    """The past negotiations in a scenario folder's ``_past_negotiations.yaml``
+    (``None`` when it has none). The file is a list of records (see
+    :func:`simulate_past_negotiations`) or ``{"conditions": {...}, "negotiations": [...]}``."""
+    data = _read_past(folder)
     if isinstance(data, dict):
         data = data.get("negotiations")
     if not isinstance(data, list):
@@ -496,13 +481,17 @@ def load_past_file(folder: str | Path | None) -> list[dict[str, Any]] | None:
     return out
 
 
-def write_past_file(folder: str | Path, records: list[dict[str, Any]]) -> Path:
-    """Write ``records`` to ``<folder>/_past_negotiations.yaml``."""
+def write_past_file(folder: str | Path, records: list[dict[str, Any]], conditions: dict | None = None) -> Path:
+    """Write ``records`` to ``<folder>/_past_negotiations.yaml``, with the ``conditions`` they were
+    generated under (see :func:`hani2.past_negotiations.conditions`)."""
     import yaml
 
     f = Path(folder) / PAST_FILE
-    f.write_text(yaml.safe_dump({"negotiations": _jsonable(records)}, sort_keys=False, allow_unicode=True),
-                 encoding="utf-8")
+    data: dict[str, Any] = {}
+    if conditions:
+        data["conditions"] = _jsonable(conditions)
+    data["negotiations"] = _jsonable(records)
+    f.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
     return f
 
 
@@ -783,6 +772,13 @@ class InformationState:
     human_past: list[str] = field(default_factory=list)
     assistant_past: list[str] = field(default_factory=list)
     past_source: str = ""
+    #: the conditions the past negotiations were generated under (see hani2.past_negotiations.conditions)
+    past_conditions: dict[str, Any] | None = None
+    #: past negotiations that are generated once the negotiation starts (run-time agents), not yet ready
+    past_pending: bool = False
+    past_error: str = ""
+    #: the seed of the human's share of the past negotiations (for records that arrive later)
+    assign_seed: str = ""
     market: dict[str, Any] | None = None
     market_audience: str = "none"
     #: private instructions ({id, to, text, constraints, pin, source})
@@ -796,7 +792,7 @@ class InformationState:
     @property
     def split(self) -> bool:
         """Whether the human and the Assistant know different things this round."""
-        return bool(self.past) or self.human_prefs != self.assistant_prefs \
+        return bool(self.past) or self.past_pending or self.human_prefs != self.assistant_prefs \
             or self.human_reserved != self.assistant_reserved or (self.market is not None) \
             or bool(self.briefings) or bool(self.human_only_issues) or bool(self.human_only_actions)
 
@@ -842,6 +838,23 @@ class InformationState:
     def human_only_issue(self, name: str) -> bool:
         return str(name).lower() in {i.lower() for i in self.human_only_issues}
 
+    def set_past(self, records: list[dict[str, Any]]) -> None:
+        """Take ``records`` as this round's past negotiations and share them out between the human
+        and the Assistant (the ``human_share``, ``shared`` and ``assignment`` settings)."""
+        p = self.settings["past_negotiations"]
+        self.past = list(records)
+        ids = [r["id"] for r in records]
+        if p.get("shared"):
+            self.human_past, self.assistant_past = list(ids), list(ids)
+            return
+        n_h = int(round(p["human_share"] * len(ids)))
+        order = list(ids)
+        if p.get("assignment") == "random":
+            random.Random(stable_seed(self.assign_seed, "past", len(ids))).shuffle(order)
+        human_ids = set(order[:n_h])
+        self.human_past = [i for i in ids if i in human_ids]
+        self.assistant_past = [i for i in ids if i not in human_ids]
+
     def past_by_id(self, pid: str) -> dict[str, Any] | None:
         pid = str(pid).strip()
         return next((p for p in self.past if str(p.get("id")).lower() == pid.lower()), None)
@@ -860,6 +873,7 @@ class InformationState:
             "assistant_reserved_value": self.assistant_reserved,
             "past_negotiations": len(self.past),
             "past_source": self.past_source,
+            "past_conditions": self.past_conditions,
             "human_past": list(self.human_past),
             "assistant_past": list(self.assistant_past),
             "market_research": self.market_audience if self.market is not None else "none",
@@ -877,6 +891,8 @@ class InformationState:
         worth (a record's utilities are close to, or with ``same`` equal to, the real ones)."""
         utilities = self.settings["past_negotiations"].get("utilities", "own")
         sees = self.human_sees_totals if who == "human" else self.assistant_sees_totals
+        if who == "assistant" and utilities == "both":
+            utilities = "own"  # the Assistant never learns the opponent's utilities (with "same" they are the real ones)
         return utilities if sees else "none"
 
     def summary_row(self, rec: dict[str, Any], who: str) -> dict[str, Any]:
@@ -890,6 +906,9 @@ class InformationState:
             "your_side_style": (rec.get("styles") or {}).get(own, ""),
             "opponent_style": (rec.get("styles") or {}).get(other, ""),
         }
+        sim = (rec.get("similarity") or {}).get(own)
+        if sim is not None:
+            row["your_side_preferences_similarity"] = sim
         if utilities in ("own", "both"):
             row["your_side_utility"] = (rec.get("utilities") or {}).get(own)
         if utilities == "both":
@@ -914,12 +933,20 @@ class InformationState:
             "you_see_deal_values": self.assistant_sees_totals,
             "past_negotiations_you_hold": list(self.assistant_past),
             "past_negotiations_the_participant_holds": list(self.human_past),
+            **({"past_negotiations_conditions": _conditions_words(self.past_conditions)} if self.past_conditions else {}),
+            **({"past_negotiations_pending": True} if self.past_pending else {}),
             "market_research_given_to": mr,
             "participant_has_private_briefings": len([b for b in self.briefings if b["to"] == "human"]),
             "you_have_private_briefings": len([b for b in self.briefings if b["to"] == "assistant"]),
             "only_the_participant_may_set": list(self.human_only_issues),
             "only_the_participant_may": list(self.human_only_actions),
         }
+
+
+def _conditions_words(c: dict | None) -> dict[str, str]:
+    from hani2.past_negotiations import conditions_text
+
+    return conditions_text(c)
 
 
 _CACHE: dict[str, list[dict[str, Any]]] = {}
@@ -960,13 +987,28 @@ def build_state(scenario: Any, *, human_index: int, settings: dict | None, scena
     st.assistant_reserved = _gets(pr["reserved_value"], "assistant")
 
     # past negotiations
+    from hani2 import past_negotiations as pn
+
     p = s["past_negotiations"]
+    st.assign_seed = assign_seed
     records: list[dict[str, Any]] = []
     if p["count"] > 0:
         seed_text = f"{getattr(scenario.outcome_space, 'name', '')}|{scenario_dir or ''}|{st.human_role}"
         from_file = load_past_file(scenario_dir) if p.get("use_scenario_file", True) else None
         if from_file:
+            # a record generated for another side of the scenario is about that side, not the participant's
+            mine = [r for r in from_file if not r.get("self_role") or str(r["self_role"]) == st.human_role]
+            if len(mine) < len(from_file):
+                st.warnings.append(f"{len(from_file) - len(mine)} of the scenario's past negotiations were generated "
+                                   f"for another role than {st.human_role!r} and are left out")
+            from_file = mine
+        if from_file:
             records, st.past_source = from_file[: p["count"]], "scenario"
+            st.past_conditions = load_past_conditions(scenario_dir)
+        elif pn.needs_runtime(pn.conditions(p)):
+            # run-time agents: generated once the negotiation starts (NegotiationSession._start_past_negotiations)
+            st.past_pending, st.past_source = True, "runtime"
+            st.past_conditions = pn.conditions(p)
         else:
             key = _scenario_key(scenario, scenario_dir, scenario_info) + "|" + json.dumps(p, sort_keys=True) + st.human_role
             with _CACHE_LOCK:
@@ -979,18 +1021,8 @@ def build_state(scenario: Any, *, human_index: int, settings: dict | None, scena
                             _CACHE.clear()
                         _CACHE[key] = cached
             records, st.past_source = copy.deepcopy(cached), "simulated"
-    st.past = records
-    ids = [r["id"] for r in records]
-    if p.get("shared"):
-        st.human_past, st.assistant_past = list(ids), list(ids)
-    else:
-        n_h = int(round(p["human_share"] * len(ids)))
-        order = list(ids)
-        if p.get("assignment") == "random":
-            random.Random(stable_seed(assign_seed, "past", len(ids))).shuffle(order)
-        human_ids = set(order[:n_h])
-        st.human_past = [i for i in ids if i in human_ids]
-        st.assistant_past = [i for i in ids if i not in human_ids]
+            st.past_conditions = pn.conditions(p)
+    st.set_past(records)
 
     # briefings and who may act
     st.briefings = resolve_briefings(getattr(scenario, "info", None) or {}, s, st.human_role,
@@ -1071,12 +1103,24 @@ def past_view(session: Any, rec: dict[str, Any], *, who: str = "human", max_offe
             out["opponent"] = u.get(other)
         return out
 
+    sees_now = st.human_sees_totals if who == "human" else st.assistant_sees_totals
     offers = []
     for o in rec.get("offers") or []:
         mine = str(o.get("by")) == own
-        offers.append({"step": o.get("step"), "by": "your side" if mine else "opponent",
-                       "offer": _shown_dict(session, o.get("offer")),
-                       "text": _offer_text(session, o.get("offer"), mine), **{f"utility_{k}": v for k, v in utils(o.get("utilities")).items()}})
+        row = {"step": o.get("step"), "by": "your side" if mine else "opponent",
+               "offer": _shown_dict(session, o.get("offer")),
+               "text": _offer_text(session, o.get("offer"), mine) if o.get("offer") is not None else "(no offer)",
+               **{f"utility_{k}": v for k, v in utils(o.get("utilities")).items()}}
+        if o.get("text"):
+            row["message"] = str(o["text"])
+        if sees_now and o.get("offer") is not None:
+            try:  # what the offer would be worth to the participant now (their own preferences)
+                u = session.utility(_outcome_of(session, o.get("offer")))
+                if u is not None:
+                    row["utility_for_you_now"] = round(float(u), 4)
+            except Exception:  # noqa: BLE001
+                pass
+        offers.append(row)
     if max_offers is not None and len(offers) > max_offers:
         offers = offers[:max_offers // 2] + offers[-(max_offers - max_offers // 2):]
     view = {
@@ -1088,6 +1132,10 @@ def past_view(session: Any, rec: dict[str, Any], *, who: str = "human", max_offe
                         else rec.get("preferences", ""),
                         "opponent": (rec.get("preferences") or {}).get(other, "") if isinstance(rec.get("preferences"), dict)
                         else rec.get("preferences", "")},
+        "your_side_preferences_similarity": (rec.get("similarity") or {}).get(own),
+        "agents": {"your_side": _agent_label((rec.get("agents") or {}).get(own)),
+                   "opponent": _agent_label((rec.get("agents") or {}).get(other))},
+        "ended_by": rec.get("ended_by", ""),
         "agreement": _shown_dict(session, rec.get("agreement")),
         "agreement_text": _offer_text(session, rec.get("agreement"), True) if rec.get("agreement") else "no agreement",
         "final_utilities": utils(rec.get("utilities")),
@@ -1096,6 +1144,43 @@ def past_view(session: Any, rec: dict[str, Any], *, who: str = "human", max_offe
     if rec.get("notes"):
         view["notes"] = str(rec["notes"])
     return view
+
+
+def _agent_label(spec: Any) -> str:
+    if not spec:
+        return ""
+    from hani2.agents import short_name
+
+    return "the Assistant (autopilot)" if spec == "Assistant" else short_name(spec)
+
+
+def past_self_preferences(session: Any, rec: dict[str, Any], who: str = "assistant") -> dict[str, Any]:
+    """The preferences of the party in the participant's role in a past negotiation, as much of
+    them as ``who`` knows of the participant's own (``preferences.human`` / ``.assistant``): never
+    the opponent's."""
+    from hani2.past_negotiations import ufun_from_data
+
+    st: InformationState = session.information
+    part = st.assistant_prefs if who == "assistant" else st.human_prefs
+    own = st.human_role
+    out: dict[str, Any] = {"id": rec.get("id"), "part": part,
+                           "similarity_to_your_preferences": (rec.get("similarity") or {}).get(own)}
+    if part == "none":
+        out["note"] = "You do not know the participant's preferences, so not these either."
+        return out
+    u = ufun_from_data((rec.get("ufuns") or {}).get(own), session.scenario.outcome_space if session.scenario else None)
+    if u is None:
+        out["note"] = "This record does not keep its preferences."
+        return out
+    pref = preference_part(u, part)
+    if "values" in pref:
+        pref["values"] = {issue: {str((_shown_dict(session, {issue: k}) or {}).get(issue, k)): v for k, v in row.items()}
+                          for issue, row in pref["values"].items()}
+    out.update(pref)
+    sees_rv = st.assistant_sees_reserved if who == "assistant" else st.human_sees_reserved
+    if sees_rv and (rec.get("reserved_values") or {}).get(own) is not None:
+        out["value_on_disagreement"] = rec["reserved_values"][own]
+    return out
 
 
 def market_view(session: Any) -> dict[str, Any] | None:
@@ -1138,7 +1223,14 @@ def private_view(session: Any) -> dict[str, Any]:
             pass
     if st.assistant_past:
         out["past_negotiations_you_hold"] = [st.summary_row(r, "assistant") for r in st.held_by("assistant")]
-        out["past_negotiations_hint"] = "Call show_past_negotiation with an id to see every offer of one of them."
+        out["past_negotiations_hint"] = ("Call show_past_negotiation with an id to see every offer and message of one "
+                                         "of them, and past_negotiation_preferences for the preferences of the side "
+                                         "in the participant's role. You never see the opponents' preferences or "
+                                         "values on disagreement.")
+    elif st.past_pending:
+        out["past_negotiations_pending"] = "Past negotiations are being generated; ask again in a moment."
+    if st.past_conditions:
+        out["past_negotiations_conditions"] = _conditions_words(st.past_conditions)
     if st.human_past:
         out["past_negotiations_the_participant_holds"] = list(st.human_past)
     if st.assistant_market:
