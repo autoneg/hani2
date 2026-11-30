@@ -34,6 +34,7 @@
     "tool_use": true,
     "llm_tool": true,
     "llm_features": true,
+    "starting_offer": false,
     "private_info": true,
     "opponent_model": true,
     "opponent_utility": false,
@@ -45,7 +46,9 @@
     "on_action_requested": false,
     "on_negotiation_ended": false
   },
+  "starting_offer_wait": 5.0,
   "advisor_system_prompt": "",
+  "advisor_turn_notes": true,
   "function_schemas": "index",
   "toolbox": [],
   "presentation": {

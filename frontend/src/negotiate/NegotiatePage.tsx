@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Handshake, LayoutGrid, Loader2, WifiOff } from "lucide-react";
+import { createPortal } from "react-dom";
+import { ChevronDown, ChevronUp, Handshake, LayoutGrid, Loader2, PanelBottom, PanelRight, PictureInPicture2, Pin, WifiOff } from "lucide-react";
 import { api, ApiError } from "../api";
 import { currentPath, navigate, queryParams } from "../router";
-import { useStore, useUiState } from "../store";
+import { send, useStore, useUiState } from "../store";
 import { ActionDock, ConfirmDialog } from "./ActionDock";
 import { Assistant, FloatingPanels, StatusBoard, useAutoOpenAssistant } from "./Assistant";
 import { Header } from "./Header";
@@ -427,6 +428,127 @@ function Mobile() {
   );
 }
 
+/** Where the Advisor's chat sits on wide screens: under the scenario information, full height in
+ *  its own column beside it, or popped out in a floating window (``popped``; pinning it back returns
+ *  it to where it was). Kept in this browser across reloads. */
+type AdvisorPlace = "below" | "side";
+const ADVISOR_PLACE_KEY = "hani.advisor.place";
+const ADVISOR_WINDOW_KEY = "hani.advisor.window";
+
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    const v = JSON.parse(localStorage.getItem(key) || "null");
+    return v ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* private window */
+  }
+}
+
+function useAdvisorPlace(): [{ place: AdvisorPlace; popped: boolean }, (v: { place: AdvisorPlace; popped: boolean }) => void] {
+  const [v, setV] = useUiState("advisor.place", readJson(ADVISOR_PLACE_KEY, { place: "below" as AdvisorPlace, popped: false }));
+  const set = (next: { place: AdvisorPlace; popped: boolean }) => {
+    setV(next);
+    writeJson(ADVISOR_PLACE_KEY, next);
+    send({ type: "event", name: "advisor_moved", component: "assistant", value: next });
+  };
+  const place: AdvisorPlace = v?.place === "side" ? "side" : "below";
+  return [{ place, popped: !!v?.popped }, set];
+}
+
+/** The buttons in the Advisor's header that move it. */
+function AdvisorPlaceButtons({ place, popped, set }: { place: AdvisorPlace; popped: boolean; set: (v: { place: AdvisorPlace; popped: boolean }) => void }) {
+  const btn = "btn-ghost px-1.5";
+  if (popped) {
+    return (
+      <button className={btn} aria-label="Pin back" title={place === "side" ? "Pin back, full height" : "Pin back under the scenario information"} onClick={() => set({ place, popped: false })}>
+        <Pin size={16} />
+      </button>
+    );
+  }
+  return (
+    <>
+      {place === "below" ? (
+        <button className={btn} aria-label="Full height" title="Full height, beside the scenario information" onClick={() => set({ place: "side", popped: false })}>
+          <PanelRight size={16} />
+        </button>
+      ) : (
+        <button className={btn} aria-label="Under the scenario information" title="Under the scenario information" onClick={() => set({ place: "below", popped: false })}>
+          <PanelBottom size={16} />
+        </button>
+      )}
+      <button className={btn} aria-label="Pop out" title="Pop out in a window" onClick={() => set({ place, popped: true })}>
+        <PictureInPicture2 size={16} />
+      </button>
+    </>
+  );
+}
+
+/** The popped-out Advisor: a floating, non-blocking window (drag it by its header, resize it from
+ *  its corner; it remembers where it was). */
+function AdvisorWindow({ actions }: { actions: React.ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ x: number; y: number; w: number; h: number } | null>(() => readJson(ADVISOR_WINDOW_KEY, null));
+  const drag = useRef<{ dx: number; dy: number } | null>(null);
+  const clamp = (x: number, y: number) => {
+    const w = box.current?.offsetWidth ?? 380;
+    return { x: Math.max(8 - w + 120, Math.min(window.innerWidth - 120, x)), y: Math.max(8, Math.min(window.innerHeight - 48, y)) };
+  };
+  const save = () => {
+    const el = box.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const p = { x: r.left, y: r.top, w: r.width, h: r.height };
+    setPos(p);
+    writeJson(ADVISOR_WINDOW_KEY, p);
+  };
+  const style: React.CSSProperties = pos
+    ? { left: clamp(pos.x, pos.y).x, top: clamp(pos.x, pos.y).y, width: pos.w, height: pos.h }
+    : { right: 16, bottom: 16 };
+  return createPortal(
+    <div
+      ref={box}
+      role="dialog"
+      aria-modal={false}
+      aria-label="Advisor (window)"
+      data-testid="advisor-window"
+      onPointerUp={save}
+      onPointerMove={(e) => {
+        const d = drag.current;
+        if (!d || !box.current) return;
+        const p = clamp(e.clientX - d.dx, e.clientY - d.dy);
+        Object.assign(box.current.style, { left: `${p.x}px`, top: `${p.y}px`, right: "auto", bottom: "auto" });
+      }}
+      className="enter fixed z-[55] flex h-[min(560px,calc(100dvh-6rem))] max-h-[calc(100dvh-1rem)] min-h-[240px] w-[380px] min-w-[300px] max-w-[calc(100vw-1rem)] resize flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-pop"
+      style={style}
+    >
+      <Assistant
+        fill
+        pinned
+        actions={actions}
+        onTitlePointerDown={(e) => {
+          const r = box.current!.getBoundingClientRect();
+          drag.current = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+          const up = () => {
+            drag.current = null;
+            window.removeEventListener("pointerup", up);
+          };
+          window.addEventListener("pointerup", up);
+        }}
+      />
+    </div>,
+    document.body,
+  );
+}
+
 /** The Advisor's fixed screen (assistant_type: advisor). Wide screens: the history with the offer
  *  area under it on the left; on the right the scenario information (Preferences, Scenario Info,
  *  My Results) above the Advisor's chat, which is always open. Narrow screens: three tabs. Nothing
@@ -434,9 +556,12 @@ function Mobile() {
 function AdvisorScreen({ columns }: { columns: boolean }) {
   const st = useStore((s) => s.state)!;
   const rowRef = useRef<HTMLDivElement>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
   const colRef = useRef<HTMLDivElement>(null);
   const [side, setSide, commitSide] = useLayoutSize("advisor_side");
   const [info, setInfo, commitInfo] = useLayoutSize("advisor_info");
+  const [chatW, setChatW, commitChatW] = useLayoutSize("advisor_chat");
+  const [where, setWhere] = useAdvisorPlace();
   const [tab, setTab] = useUiState<"negotiate" | "info" | "assistant">("advisor.tab", "negotiate");
   const asking = !!st.pending_question;
   const hasInfo = st.tools.some((t) => t.visible);
@@ -477,29 +602,45 @@ function AdvisorScreen({ columns }: { columns: boolean }) {
   }
   const w = Math.max(0.28, Math.min(0.55, side ?? 0.38));
   const u = info ?? 0.45;
+  const buttons = <AdvisorPlaceButtons place={where.place} popped={where.popped} set={setWhere} />;
+  // the chat in the side column under the information, in its own full-height column, or in a window
+  const below = hasChat && !where.popped && (where.place === "below" || !hasInfo);
+  const fullHeight = hasChat && hasInfo && !where.popped && where.place === "side";
+  const c = Math.max(0.2, Math.min(0.45, chatW ?? 0.3));
   return (
-    <div ref={rowRef} className="flex min-h-0 flex-1" data-advisor-screen="columns">
+    <div ref={rowRef} className="flex min-h-0 flex-1" data-advisor-screen="columns" data-advisor-place={where.popped ? "window" : below ? "below" : "side"}>
+      <div ref={innerRef} className="flex min-h-0 min-w-0 flex-1">
       <Center />
-      {(hasInfo || hasChat) && (
+      {(hasInfo || below) && (
         <>
-          <Splitter dir="col" after container={rowRef} value={side} fallback={() => w} onChange={setSide} onCommit={commitSide} min={0.28} max={0.55} label="Resize the side column" />
+          <Splitter dir="col" after container={innerRef} value={side} fallback={() => w} onChange={setSide} onCommit={commitSide} min={0.28} max={0.55} label="Resize the side column" />
           <div ref={colRef} className="flex min-h-0 flex-col bg-surface" style={{ width: `${w * 100}%`, minWidth: 320 }}>
             {hasInfo && (
-              <div data-region="tools" className="flex min-h-0 flex-col" style={hasChat ? { flex: `${u} 1 0%` } : { flex: "1 1 0%" }}>
+              <div data-region="tools" className="flex min-h-0 flex-col" style={below ? { flex: `${u} 1 0%` } : { flex: "1 1 0%" }}>
                 <ToolPane panes={["upper", "lower", "side"]} className="min-h-0 flex-1" label="Scenario information" />
               </div>
             )}
-            {hasInfo && hasChat && (
+            {hasInfo && below && (
               <Splitter dir="row" container={colRef} value={info} fallback={() => 0.45} onChange={setInfo} onCommit={commitInfo} min={0.15} max={0.8} label="Resize the scenario information and the chat" />
             )}
-            {hasChat && (
+            {below && (
               <div className="flex min-h-0 flex-col border-t border-line" style={{ flex: hasInfo ? `${1 - u} 1 0%` : "1 1 0%" }}>
-                <Assistant fill pinned />
+                <Assistant fill pinned actions={buttons} />
               </div>
             )}
           </div>
         </>
       )}
+      </div>
+      {fullHeight && (
+            <>
+              <Splitter dir="col" after container={rowRef} value={chatW} fallback={() => c} onChange={setChatW} onCommit={commitChatW} min={0.2} max={0.45} label="Resize the chat" />
+              <div className="flex min-h-0 flex-col border-l border-line bg-surface" style={{ width: `${c * 100}%`, minWidth: 300 }}>
+                <Assistant fill pinned actions={buttons} />
+              </div>
+        </>
+      )}
+      {hasChat && where.popped && <AdvisorWindow actions={buttons} />}
     </div>
   );
 }

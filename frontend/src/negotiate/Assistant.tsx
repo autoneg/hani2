@@ -115,7 +115,14 @@ function Attachments({ components }: { components: any[] }) {
 
 /** The Assistant's conversation. ``pinned``: always on screen (an Advisor's chat below the
  *  scenario information), with no close button. */
-export function Assistant({ fill = false, pinned = false }: { fill?: boolean; pinned?: boolean } = {}) {
+export function Assistant({ fill = false, pinned = false, actions, onTitlePointerDown }: {
+  fill?: boolean;
+  pinned?: boolean;
+  /** extra buttons in the header (the Advisor's placement: full height, pop out, pin back) */
+  actions?: React.ReactNode;
+  /** the header drags the window it sits in (the popped-out Advisor) */
+  onTitlePointerDown?: (e: React.PointerEvent<HTMLDivElement>) => void;
+} = {}) {
   const st = useStore((s) => s.state);
   const open = useStore((s) => s.assistantOpen);
   const setOpen = useStore((s) => s.setAssistantOpen);
@@ -139,7 +146,11 @@ export function Assistant({ fill = false, pinned = false }: { fill?: boolean; pi
   const showCharacter = device !== "phone" && !!st?.interface?.assistant?.may_show;
   return (
     <aside className={`flex h-full w-full flex-col bg-surface ${fill ? "" : "border-l border-line lg:w-[360px]"}`} aria-label="Assistant">
-      <div className="flex items-center gap-2 border-b border-line px-3 py-2.5">
+      <div className={`flex items-center gap-2 border-b border-line px-3 py-2.5 ${onTitlePointerDown ? "cursor-grab touch-none active:cursor-grabbing" : ""}`}
+        onPointerDown={onTitlePointerDown && ((e) => {
+          if ((e.target as HTMLElement).closest("button, input, label")) return;
+          onTitlePointerDown(e);
+        })}>
         <div className={`flex h-8 w-8 items-center justify-center rounded-full ${sup.enabled ? (own ? "bg-assistant text-white" : "bg-ink text-surface") : "bg-sunken text-muted"}`}>
           <AssistantIcon size={17} />
         </div>
@@ -157,6 +168,7 @@ export function Assistant({ fill = false, pinned = false }: { fill?: boolean; pi
             <UserRound size={16} />
           </button>
         )}
+        {actions}
         <button className="btn-ghost px-1.5" aria-label="Assistant settings" onClick={() => setSettings(true)}>
           <SlidersHorizontal size={16} />
         </button>

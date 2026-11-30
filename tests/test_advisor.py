@@ -104,18 +104,20 @@ def test_the_advisor_does_not_drive_the_autopilot():
 
 
 # --------------------------------------------------------------------------- what it may do
-def test_the_advisor_only_talks_whatever_the_admin_grants():
+def test_the_advisor_only_talks_and_fills_in_whatever_the_admin_grants():
     everything = {c: True for c in ("fill_offer", "submit_counter", "accept", "highlight", "layout", "panels",
                                     "tool_use", "tool_add", "interface", "pin", "llm_features")}
     s = advisor(assistant_settings={"capabilities": everything})
     a = s.support_agent
     assert {c.value for c in a.capabilities.effective()} <= ADVISOR_CAPABILITIES
     assert names(s) <= {"message_user", "ask_user", "send_toast", "get_negotiation_state", "send_chart",
-                        "get_private_information", "list_model_sequences", "use_model_sequence"}
+                        "get_private_information", "list_model_sequences", "use_model_sequence",
+                        "set_offer", "set_message_text"}  # it fills in the offer when asked, never sends it
     a.highlight("accept", "here")
     assert not s.highlights  # refused: an Advisor never touches the screen
     assert not a.set_layout(view="full").get("ok")
-    assert not a.dispatcher.execute("set_offer", {"outcome": {}})["ok"]
+    assert not a.dispatcher.execute("submit_counter_offer", {})["ok"]
+    assert not a.dispatcher.execute("accept_offer", {})["ok"]
     a.show_on_board("a recommendation")
     assert s.board == "" and s.chat[-1]["text"] == "a recommendation"  # no status board: it goes to the chat
     assert a.write_message(None) is None and a.offer_from_message("Price: 3") is None
@@ -145,7 +147,8 @@ def test_level3_llm_coach_sees_only_the_advisors_functions(scripted):
     assert s.support_agent.name == "Coach"
     assert s.support_agent.messages[0]["content"].startswith("You are a calm, concise negotiation coach")
     sent = set(llm.calls[0]["tools"])
-    assert "set_offer" not in sent and "highlight" not in sent and "call_function" not in sent
+    assert "submit_counter_offer" not in sent and "highlight" not in sent and "call_function" not in sent
+    assert "set_offer" in sent  # it fills in the offer when the participant asks
     assert "send_chart" in sent and "ask_user" in sent
 
 

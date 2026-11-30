@@ -23,6 +23,7 @@ from hani2.support_agent import (
     CapabilityState,
     SupportAgent,
     ToolDispatcher,
+    TurnReply,
     make_function_schema,
     resolve_agent_class,
 )
@@ -40,6 +41,7 @@ __all__ = [
     "Copilot",
     "SupportAgent",
     "ToolDispatcher",
+    "TurnReply",
     "make_function_schema",
     "Capability",
     "Autonomy",

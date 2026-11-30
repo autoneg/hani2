@@ -45,6 +45,7 @@ class Capability(str, Enum):
     TOOL_USE = "tool_use"
     LLM_TOOL = "llm_tool"
     LLM_FEATURES = "llm_features"
+    STARTING_OFFER = "starting_offer"
     PRIVATE_INFO = "private_info"
     OPPONENT_MODEL = "opponent_model"
     OPPONENT_UTILITY = "opponent_utility"
@@ -82,6 +83,9 @@ CAPABILITY_INFO: dict[str, tuple[str, str]] = {
                                                "writing or reading them as you send), with what it knows of the "
                                                "negotiation and your conversation (otherwise the interface asks its "
                                                "own model)"),
+    "starting_offer": ("Set the starting offer", "Choose the offer (and the message) your action panel starts with "
+                                                 "on each of your turns; when it does not, they start as usual "
+                                                 "(your last offer, else your best one)"),
     "private_info": ("Its own information", "Use what only it knows in this negotiation (past negotiations, market research, part of your preferences) to help you"),
     "opponent_model": ("Estimate the opponent", "Share its estimate of what the opponent wants; your Negotiation Plot and Utility-based Selector can then show it"),
     "opponent_utility": ("Know the opponent's preferences (oracle)",
@@ -100,11 +104,13 @@ CAPABILITY_INFO: dict[str, tuple[str, str]] = {
 ADMIN_ONLY_CAPABILITIES: frozenset[str] = frozenset({"opponent_utility", "model_choice", "own_models"})
 
 #: everything an Advisor may do (see :mod:`hani2.assistant_types`): talk in the chat (text,
-#: questions, pictures and charts) and pop up notifications, read what it alone knows, and the
-#: admin-only abilities that do not touch the interface (the oracle, its language models). Nothing
-#: that fills, sends, highlights, rearranges or restyles the participant's screen.
+#: questions, pictures and charts) and pop up notifications, fill in the participant's offer and
+#: message (when they ask, and the starting offer of each turn) without ever sending them, read what
+#: it alone knows, and the admin-only abilities that do not touch the interface (the oracle, its
+#: language models). Nothing that sends, accepts, highlights, rearranges or restyles the screen.
 ADVISOR_CAPABILITIES: frozenset[str] = frozenset({
-    "chat", "chat_media", "toast", "private_info", "opponent_utility", "model_choice", "own_models"})
+    "chat", "chat_media", "toast", "fill_offer", "fill_text", "starting_offer", "private_info",
+    "opponent_utility", "model_choice", "own_models"})
 
 
 class Autonomy(str, Enum):

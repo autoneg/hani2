@@ -418,6 +418,9 @@ class NegotiationSession:
         self.finish_url: str | None = None
         self.finish_text: str | None = None
         self.draft: dict[str, Any] = {}
+        #: the participant changed the offer or message since they last sent one: the Assistant's
+        #: starting offer then leaves their work alone
+        self._draft_edited = False
         self.draft_text: str = ""
         self.thinking = False
         self.deadline: float | None = None
@@ -2495,6 +2498,7 @@ class NegotiationSession:
             self.questionnaire = None
             self.draft = {}
             self.draft_text = ""
+            self._draft_edited = False
             self.human_last_offer = None
             self.human_action = SAOResponse(ResponseType.REJECT_OFFER, None)
             self.highlights = []
@@ -3753,7 +3757,8 @@ class NegotiationSession:
                 if not m.state.done:
                     # fill the counter-offer fields before the turn is visible as ours
                     self._init_draft()
-                self.thinking = False
+                # held a little longer while the Assistant chooses the starting offer (_on_human_turn)
+                self.thinking = not m.state.done and self._wants_starting_offer()
         finally:
             self.step_lock.release()
         if m.state.done:
@@ -3764,8 +3769,19 @@ class NegotiationSession:
     def _on_human_turn(self) -> None:
         with self.lock:
             self._init_draft()
-        if self.recorder is not None:
-            self.recorder.turn()
+        try:
+            start = None
+            if self._wants_starting_offer():
+                with self.lock:
+                    self.thinking = True  # the participant acts once the starting offer is in place
+                start = self._assistant_starting_offer()
+            if self.recorder is not None:
+                self.recorder.turn()
+            if start is not None:
+                self._apply_starting_offer(start)
+        finally:
+            with self.lock:
+                self.thinking = False  # however the Assistant fared, the turn opens
         self._tools_hook("action_requested")
         self.push_state()
         self._agent_event("action_requested")
@@ -3781,6 +3797,48 @@ class NegotiationSession:
                     self.act(SAOResponse(ResponseType.REJECT_OFFER, None))
 
             self.submit(_go)
+
+    def _wants_starting_offer(self) -> bool:
+        """Whether the Assistant is asked for the starting offer of the participant's turn."""
+        sa = self.support_agent
+        if sa is None or self.autopilot_active:
+            return False
+        try:
+            return bool(sa.answers_starting_offer())
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+            return False
+
+    def _assistant_starting_offer(self):
+        """With the ``starting_offer`` ability: the Assistant's ``on_turn`` reply for this turn (what the
+        action panel starts with), waited for up to ``starting_offer_wait`` seconds before the turn is
+        shown; ``None``: the action panel starts as usual (:meth:`_init_draft`)."""
+        sa = self.support_agent
+        if sa is None:
+            return None
+        try:
+            wait = float((getattr(self, "assistant_settings", None) or {}).get("starting_offer_wait", 5.0) or 0.0)
+            reply = sa.start_turn(wait)
+        except Exception:  # noqa: BLE001 - the Assistant failing never holds up the turn
+            traceback.print_exc()
+            return None
+        return reply if reply is not None and (reply.offer or reply.message is not None) else None
+
+    def _apply_starting_offer(self, reply) -> None:
+        """Fill the action panel with the Assistant's starting ``offer`` and ``message`` (each needs its
+        ability; invalid values and issues only the participant may set keep their usual start). What
+        the participant changed since they last sent an offer is kept: the Assistant does not overwrite it."""
+        sa = self.support_agent
+        if sa is None or self._draft_edited:
+            return
+        try:
+            with rec.acting("agent"):
+                if reply.offer:
+                    sa.set_offer(reply.offer)
+                if reply.message is not None:
+                    sa.set_message(reply.message)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
 
     def _init_draft(self) -> None:
         """Initial values of the counter-offer fields: last human offer, else the
@@ -3864,6 +3922,8 @@ class NegotiationSession:
                     continue
                 self.draft[issue.name] = ui.jsonable(v)
                 applied[issue.name] = ui.jsonable(v)
+            if applied and self._actor() == "human":
+                self._draft_edited = True
         util = self.utility(self.draft_outcome())
         self.emit({"type": "draft", "draft": self.draft, "utility": util if self.sees_totals("human") else None,
                    "utility_parts": self.shown_utility_parts(self.draft_outcome()),
@@ -3895,6 +3955,8 @@ class NegotiationSession:
         with self.lock:
             changed = self.draft_text != (text or "")
             self.draft_text = text or ""
+            if changed and self._actor() == "human":
+                self._draft_edited = True
         if by_agent:
             self.emit({"type": "draft_text", "text": self.draft_text})
         if self.recorder is not None and changed and (by_agent or self._actor() != "human"):
@@ -3993,6 +4055,7 @@ class NegotiationSession:
         def sent():
             self.human_last_offer = outcome if outcome is not None else self.human_last_offer
             self.draft_text = ""
+            self._draft_edited = False
             ev.log_event(self.sid, ev.EventType.COUNTER_OFFER, user=self.user, scenario_id=self._scenario_name(),
                          value={"offer": self.outcome_to_dict(outcome), "text": msg}, utility_value=self.utility(outcome))
 
@@ -4220,6 +4283,8 @@ class NegotiationSession:
         sa = self.support_agent
         if sa is None:
             return
+        if name == "negotiation_started" and hasattr(sa, "_started"):
+            sa._started.clear()  # set again once its on_start has run (see Assistant._run_hook)
         if name == "action_requested" and self.autopilot_active and sa.autopilot:
             from hani2.support_agent import autopilot as ap
 
@@ -4233,7 +4298,10 @@ class NegotiationSession:
         except Exception:
             pass
         with rec.acting("agent"):
-            self._track_agent(self.submit(sa.on_event, name, nmi))
+            future = self.submit(sa.on_event, name, nmi)
+            self._track_agent(future)
+        if name == "negotiation_started" and hasattr(sa, "_started"):
+            future.add_done_callback(lambda _f: sa._started.set())  # whatever on_event did
 
     def _track_agent(self, future) -> None:
         """Remember queued Assistant work so tests can wait for it."""

@@ -27,23 +27,59 @@ import re
 import threading
 import traceback
 import uuid
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from hani2.support_agent.capabilities import (ADMIN_ONLY_CAPABILITIES, ADVISOR_CAPABILITIES, CAPABILITY_INFO, Autonomy,
                                               Capability, CapabilityState)
 from hani2.support_agent.settings import load_support_agent_settings, support_agent_enabled
 from hani2 import events as ev
+from hani2.recording import recorder as rec
 from hani2.support_agent.tools import ToolDispatcher, _log_agent_action
 
 if TYPE_CHECKING:  # pragma: no cover
     from hani2.session import NegotiationSession
 
-__all__ = ["Assistant", "SupportAgent", "AssistantLoadError", "resolve_agent_class", "load_assistant_class",
+__all__ = ["Assistant", "SupportAgent", "TurnReply", "AssistantLoadError", "resolve_agent_class", "load_assistant_class",
            "create_assistant_for", "create_support_agent_for", "flatten_tool_messages"]
 
 _VALID_TOAST_LEVELS = {"info", "success", "warning", "error"}
 _VALID_PROACTIVE_DELIVERY = {"toast", "board", "chat"}
 AGENT_NAME = "Assistant"
+
+
+@dataclass
+class TurnReply:
+    """What :meth:`SupportAgent.on_turn` may return, any or all at once.
+
+    * ``say`` — a message for the chat;
+    * ``offer`` — ``{issue: value}``: the offer the participant's action panel starts with this turn
+      (issues left out keep their usual starting value);
+    * ``message`` — the message to the opponent the action panel starts with.
+
+    ``offer`` and ``message`` are used only with the ``starting_offer`` ability (plus ``fill_offer``
+    / ``fill_text``) and only when ``on_turn`` answers within ``starting_offer_wait`` seconds;
+    otherwise the action panel starts as usual. Nothing is ever sent for the participant.
+    A plain dict with these keys works too."""
+
+    say: str | None = None
+    offer: dict[str, Any] | None = None
+    message: str | None = None
+
+    @classmethod
+    def coerce(cls, out: Any) -> "TurnReply | None":
+        """``on_turn``'s return value as a :class:`TurnReply` (``None``: nothing)."""
+        if out is None or isinstance(out, cls):
+            return out
+        if isinstance(out, str):
+            return cls(say=out) if out.strip() else None
+        if isinstance(out, dict):
+            offer = out.get("offer")
+            message = out.get("message")
+            return cls(say=str(out["say"]) if out.get("say") else None,
+                       offer=dict(offer) if isinstance(offer, dict) and offer else None,
+                       message=str(message) if message is not None else None)
+        return cls(say=str(out))
 
 
 def flatten_tool_messages(messages: list[dict]) -> list[dict]:
@@ -104,6 +140,8 @@ class SupportAgent:
       rule-based agent with no LLM at all).
     * :meth:`on_event` / :meth:`proactive_note` — react to negotiation events
       (``negotiation_started``, ``action_requested``, ``negotiation_ended``).
+    * :meth:`on_turn` — the participant's turn begins: say something, and (with the
+      ``starting_offer`` ability) choose the offer and message their action panel starts with.
     * :meth:`on_draft_changed` — react while the human edits their offer.
     * :meth:`on_panel_action` — a button in one of your panels was clicked.
     * :meth:`_complete` — replace the LLM backend.
@@ -169,6 +207,12 @@ class SupportAgent:
         self.user_proactive_delivery = str(session_state.get("support_proactive_delivery", "toast"))
         self._pending_question: dict[str, Any] | None = None
         self._below_reserved_warned = False
+        #: the session already ran on_turn for this turn (start_turn): on_event does not run it again
+        self._turn_taken = False
+        #: set once on_start has run for this negotiation (cleared by the session as it starts one):
+        #: on_turn waits for it, so the first turn follows what on_start did
+        self._started = threading.Event()
+        self._started.set()
         if self.presentation and self.capabilities.has(Capability.PRESENTATION):
             p = self.presentation
             ov = {k: p[k] for k in ("style", "may_hide", "may_show", "place") if p.get(k) is not None}
@@ -815,11 +859,126 @@ class SupportAgent:
 
     _ACTION_TOOLS = {"submit_counter_offer", "accept_offer", "end_negotiation"}
 
+    # -- the participant's offer ----------------------------------------------------
+    def set_offer(self, values: dict[str, Any]) -> dict:
+        """Fill the participant's offer fields with ``values`` (``{issue: value}``; issues left out
+        keep their values). Never sends it. Needs the ``fill_offer`` ability."""
+        return self.dispatcher.execute("set_offer", {"outcome": dict(values or {})})
+
+    def set_message(self, text: str) -> dict:
+        """Write the participant's message to the opponent (never sends it). Needs ``fill_text``."""
+        return self.dispatcher.execute("set_message_text", {"text": str(text or "")})
+
+    # -- the negotiation's lifecycle ---------------------------------------------------
+    # Each hook may take the live negotiation state (``def on_turn(self, state)``: the same dict as
+    # :meth:`context`) or nothing (``def on_turn(self)``; :meth:`context` still gives it).
+    def on_start(self, state: dict[str, Any] | None = None) -> "str | TurnReply | dict | None":
+        """The negotiation started. Return ``None``, text for the chat, or a :class:`TurnReply`
+        (only its ``say`` is used: call :meth:`set_offer` / :meth:`set_message` to fill the action
+        panel now). The default says nothing."""
+        return None
+
+    def on_turn(self, state: dict[str, Any] | None = None) -> "str | TurnReply | dict | None":
+        """The participant's turn begins (the opponent just answered, or they open). Return
+        ``None``, text for the chat, or a :class:`TurnReply` with any or all of ``say`` (the chat),
+        ``offer`` and ``message`` (what the action panel starts with: used only with the
+        ``starting_offer`` ability, see :class:`TurnReply`). The default says nothing."""
+        return None
+
+    def on_end(self, state: dict[str, Any] | None = None) -> "str | TurnReply | dict | None":
+        """The negotiation ended. Return ``None`` or text for the chat (a debrief)."""
+        return None
+
+    #: the lifecycle hook of each negotiation event
+    _HOOKS = {"negotiation_started": "on_start", "action_requested": "on_turn", "negotiation_ended": "on_end"}
+
+    def _overrides(self, hook: str) -> bool:
+        return getattr(type(self), hook) is not getattr(SupportAgent, hook)
+
+    def _uses_default_turn(self) -> bool:
+        """Whether a built-in Assistant comments on each turn by itself (see :class:`Advisor`)."""
+        return False
+
+    def _default_turn(self, state: dict[str, Any]) -> "TurnReply | None":
+        """The built-in turn comment, when :meth:`_uses_default_turn`."""
+        return None
+
+    def _has_hook(self, hook: str) -> bool:
+        return self._overrides(hook) or (hook == "on_turn" and self._uses_default_turn())
+
+    def answers_starting_offer(self) -> bool:
+        """Whether the session asks this Assistant (its :meth:`on_turn`) for the starting offer of each
+        turn: it is on, not driving the autopilot, has ``starting_offer`` plus ``fill_offer`` or
+        ``fill_text``, and overrides :meth:`on_turn`."""
+        has = self.capabilities.has
+        return (self.user_enabled and not self.autopilot and self._has_hook("on_turn")
+                and has(Capability.STARTING_OFFER) and (has(Capability.FILL_OFFER) or has(Capability.FILL_TEXT)))
+
+    def _call_hook(self, hook: str) -> TurnReply | None:
+        """Run a lifecycle hook (with the negotiation state when it takes one) and post what it says;
+        returns its reply."""
+        import inspect
+
+        fn = getattr(self, hook) if self._overrides(hook) else self._default_turn
+        try:
+            try:
+                takes_state = bool(inspect.signature(fn).parameters)
+            except (TypeError, ValueError):
+                takes_state = False
+            reply = TurnReply.coerce(fn(self.context()) if takes_state else fn())
+        except Exception:  # noqa: BLE001 - a failing hook must not stall the negotiation
+            traceback.print_exc()
+            return None
+        if reply is not None and reply.say:
+            self.post(reply.say)
+        return reply
+
+    def _run_hook(self, event_name: str) -> bool:
+        """Run the overridden lifecycle hook of ``event_name`` (not ``on_turn`` again when the session
+        already ran it for this turn); ``True`` when the class has one."""
+        hook = self._HOOKS.get(event_name)
+        if hook is None or not self._has_hook(hook):
+            if event_name == "negotiation_started":
+                self._started.set()
+            return False
+        if event_name == "action_requested" and self._turn_taken:
+            self._turn_taken = False  # the session ran it before showing the turn
+            return True
+        try:
+            if event_name == "action_requested":
+                self._started.wait(60.0)
+            if self.user_enabled:
+                self._call_hook(hook)
+        finally:
+            if event_name == "negotiation_started":
+                self._started.set()
+        return True
+
+    def start_turn(self, wait: float = 5.0) -> TurnReply | None:
+        """Called by the session as the participant's turn begins, before it is shown (see
+        :meth:`answers_starting_offer`): runs :meth:`on_turn` and waits up to ``wait`` seconds. Returns
+        its reply, or ``None`` (no answer in time: what it says later still reaches the chat, its
+        offer and message are dropped)."""
+        self._turn_taken = True
+
+        def run():
+            self._started.wait(max(0.0, float(wait)))  # on_start first (its answer may be late: then no offer)
+            with rec.acting("agent"):
+                return self._call_hook("on_turn")
+
+        future = self.session.submit(run)
+        try:
+            return future.result(timeout=max(0.0, float(wait)))
+        except Exception:  # noqa: BLE001 - a timeout (or a failure): the action panel starts as usual
+            return None
+
     def on_event(self, event_name: str, nmi=None) -> None:
-        """A negotiation lifecycle event: ``negotiation_started``,
-        ``action_requested`` or ``negotiation_ended``."""
+        """A negotiation lifecycle event: ``negotiation_started``, ``action_requested`` or
+        ``negotiation_ended``. Runs :meth:`on_start` / :meth:`on_turn` / :meth:`on_end` when the
+        class overrides them, then the language model's proactive turn when the admin switched it on."""
         if event_name == "action_requested":
             self._below_reserved_warned = False
+        self._run_hook(event_name)
         if not self.user_enabled:
             return
         proactive = self.settings.get("proactive", {}) or {}
@@ -1503,8 +1662,10 @@ Assistant = SupportAgent
 Copilot = SupportAgent
 
 ADVISOR_SYSTEM_PROMPT = """You are the Advisor, an AI assistant who helps one human negotiator during a live \
-negotiation against an opponent. You can only talk with them: you cannot change their screen, fill \
-in or send offers, or act in the negotiation; they do all of that themselves.
+negotiation against an opponent. You mostly talk with them: you cannot change their screen, send \
+offers, accept or end the negotiation; they do all of that themselves. When they ask you to, you may \
+fill in their offer (set_offer) or the message to the opponent (set_message_text) for them to check \
+and send; never do it unasked.
 
 Each message comes with the current negotiation state (the issues, the offers so far and what they \
 are worth to the human, the reserved value and the time left). Use it to answer precisely. Explain \
@@ -1527,7 +1688,9 @@ class Advisor(SupportAgent):
 
     * :meth:`reply` — answer a message: return the text (or ``None`` to stay silent);
     * :meth:`on_start`, :meth:`on_turn`, :meth:`on_end` — speak up when the negotiation starts, when
-      it is the participant's turn and when it ends: return the text (or ``None``);
+      it is the participant's turn and when it ends: return the text (or ``None``); ``on_turn`` may
+      also return a :class:`TurnReply` whose ``offer`` and ``message`` fill the participant's action
+      panel (with the ``starting_offer`` ability);
     * :meth:`build_system_prompt` — the model's instructions.
 
     And use these to talk:
@@ -1535,6 +1698,8 @@ class Advisor(SupportAgent):
     * :meth:`say` — a chat message, with an optional picture or chart;
     * :meth:`notify` — a pop-up notification;
     * :meth:`ask` — a question with answer buttons (waits for the answer);
+    * :meth:`set_offer`, :meth:`set_message` — fill in the participant's offer or message (never sent;
+      when they ask for it);
     * :meth:`context` — the live negotiation (read only);
     * :meth:`ask_llm` — one prompt to the study's language model.
     """
@@ -1553,23 +1718,65 @@ class Advisor(SupportAgent):
     def build_system_prompt(self) -> str:
         return str(self.settings.get("advisor_system_prompt") or "").strip() or ADVISOR_SYSTEM_PROMPT
 
+    # -- the built-in Advisor's word on each offer ------------------------------------
+    def _uses_default_turn(self) -> bool:
+        """The built-in Advisor (not a subclass) says a short word on every offer it sees, unless
+        ``advisor_turn_notes`` is off or the language model speaks on each turn (``proactive``)."""
+        if type(self) is not Advisor or not self.settings.get("advisor_turn_notes", True):
+            return False
+        return not (self.settings.get("proactive") or {}).get("on_action_requested", False)
+
+    def _default_turn(self, state: dict[str, Any]) -> TurnReply | None:
+        """A short word on the opponent's offer and, with the ``starting_offer`` ability, a starting
+        counter-offer at what the participant can still aim for (conceding slowly over time)."""
+        theirs = state.get("partner_offer")
+        if not theirs:
+            return None
+        worth, reserved = state.get("partner_offer_utility"), state.get("reserved_value")
+        if worth is None:
+            return TurnReply(say="A new offer from your opponent. Ask me what I think of it.")
+        floor = float(reserved) if reserved is not None else 0.0
+        t = min(1.0, max(0.0, float(state.get("relative_time") or 0.0)))
+        aim = max(floor, 1.0 - (1.0 - floor) * t ** 2)  # what is still worth asking for
+        if reserved is not None and worth < reserved:
+            verdict = f"worse than no deal ({floor:.0%})"
+        elif worth >= aim:
+            verdict = "good enough to consider accepting"
+        else:
+            verdict = f"below what you can still aim for (about {aim:.0%})"
+        say = f"Their offer is worth {worth:.0%} to you: {verdict}."
+        offer = None
+        if worth < aim and self.answers_starting_offer() and self.capabilities.has(Capability.FILL_OFFER) \
+                and not getattr(self.session, "_draft_edited", False):
+            offer = self._offer_near(aim)
+            if offer:
+                say += f" I started your counter-offer at about {aim:.0%}; change it as you like before sending."
+        return TurnReply(say=say, offer=offer)
+
+    def _offer_near(self, aim: float) -> dict[str, Any] | None:
+        """An offer worth about ``aim`` (on the 0-1 scale of the participant's worst to best deal)."""
+        sess = self.session
+        ufun = getattr(sess, "human_ufun", None)
+        if ufun is None:
+            return None
+        try:
+            cached = getattr(self, "_inverter", None)
+            if cached is None or cached[0] is not ufun:
+                self._inverter = cached = (ufun, ufun.invert())
+            inv = cached[1]
+            for width in (0.05, 0.1, 0.2, 1.0):
+                o = inv.one_in((aim, min(1.0, aim + width)), normalized=True)
+                if o is not None:
+                    return sess.outcome_to_dict(o)
+        except Exception:  # noqa: BLE001 - no starting offer: the panel starts as usual
+            traceback.print_exc()
+        return None
+
     # -- what an Advisor author overrides ------------------------------------
     def reply(self, text: str) -> str | None:
         """The participant sent ``text``: return the answer (``None``: say nothing). The default
         asks the language model, with the live negotiation attached, and posts its answer itself."""
         self._run_turn(user_text=text, context_note=self._context_snapshot())
-        return None
-
-    def on_start(self) -> str | None:
-        """The negotiation started: return a message for the chat, or ``None``."""
-        return None
-
-    def on_turn(self) -> str | None:
-        """It is the participant's turn (the opponent just answered): return a message, or ``None``."""
-        return None
-
-    def on_end(self) -> str | None:
-        """The negotiation ended: return a message (a debrief), or ``None``."""
         return None
 
     # -- talking ---------------------------------------------------------------
@@ -1601,19 +1808,11 @@ class Advisor(SupportAgent):
         if out:
             self.say(str(out))
 
-    _HOOKS = {"negotiation_started": "on_start", "action_requested": "on_turn", "negotiation_ended": "on_end"}
-
     def on_event(self, event_name: str, nmi=None) -> None:
-        hook = self._HOOKS.get(event_name)
-        if hook is not None and getattr(type(self), hook) is not getattr(Advisor, hook):
-            if event_name == "action_requested":
-                self._below_reserved_warned = False
-            if not self.user_enabled:
-                return
-            out = getattr(self, hook)()
-            if out:
-                self.say(str(out))
-            return
+        if event_name == "action_requested":
+            self._below_reserved_warned = False
+        if self._run_hook(event_name):
+            return  # its own hook speaks: no proactive turn of the language model
         super().on_event(event_name, nmi)  # the LLM's proactive turns, as the admin switched them on
 
 

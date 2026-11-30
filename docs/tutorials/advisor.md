@@ -2,7 +2,8 @@
 
 An **Advisor** is an Assistant that only talks with the participant. It answers their messages and
 can speak up on its own, with text, pictures, charts, questions and notifications. It never
-changes the screen and never acts in the negotiation: the participant does all of that. This
+changes the screen and never sends, accepts or ends: the participant does all of that. The most it
+does to the negotiation is fill in an offer for the participant to check and send. This
 tutorial builds one in five short steps.
 
 !!! info "Advisor or Copilot?"
@@ -35,11 +36,12 @@ An Advisor is a Python class. Everything is optional:
 | You override | It is called | Return |
 |---|---|---|
 | `reply(text)` | when the participant sends a message | the answer, or `None` |
-| `on_start()` | when the negotiation starts | a message, or `None` |
-| `on_turn()` | when it is the participant's turn (the opponent just answered) | a message, or `None` |
-| `on_end()` | when the negotiation ends | a message, or `None` |
+| `on_start(state)` | when the negotiation starts | a message, or `None` |
+| `on_turn(state)` | when it is the participant's turn (the opponent just answered) | a message, a `TurnReply` (a message, the starting offer and the message to the opponent, all at once), or `None` |
+| `on_end(state)` | when the negotiation ends | a message, or `None` |
 
-What you return is posted in the chat. To do more, call these:
+`state` is the live negotiation, the same as `self.context()`; leave it out (`def on_turn(self)`)
+if you do not need it. What you return is posted in the chat. To do more, call these:
 
 | You call | It does |
 |---|---|
@@ -48,6 +50,7 @@ What you return is posted in the chat. To do more, call these:
 | `self.notify(text)` | pops up a notification |
 | `self.ask(question, options)` | asks in the chat with answer buttons and waits for the answer |
 | `self.ask_llm(prompt)` | sends one prompt to the study's language model and returns its answer |
+| `self.set_offer(values)`, `self.set_message(text)` | fill in the participant's offer (`{issue: value}`) or message to the opponent, when they ask; never sent |
 
 If you override nothing, the Advisor chats through a language model and sees the live
 negotiation with every message.
@@ -164,6 +167,28 @@ answers within three minutes. Always handle `None`.
 
 **Try this:** in `on_end`, ask "Was my advice useful?" with "Yes" and "No".
 
+### Start the participant's turn with an offer
+
+`on_turn` can also choose the offer the participant's action panel starts with, and the message to
+the opponent, together with what it says in the chat:
+
+```python
+from hani2.assistant import Advisor, TurnReply
+
+
+class StartingAdvisor(Advisor):
+    def on_turn(self, state):
+        theirs = state["partner_offer"]  # the opponent's offer (None when the participant opens)
+        if theirs is None:
+            return None
+        return TurnReply(say="I started your offer from theirs; adjust it before sending.", offer=theirs)
+```
+
+The admin must grant the `starting_offer` ability (off by default). Without it, or when `on_turn`
+returns no offer or answers after `starting_offer_wait` seconds (default 5), the panel starts as
+usual: the participant's last offer, else their best one. The participant still sends the offer
+themselves.
+
 ## Level 5: answer with a chart
 
 `say` takes a chart: a [Plotly](https://plotly.com/python/) figure, or the same as a plain
@@ -206,8 +231,9 @@ Run it from the folder that holds your Advisor, so that `advisor2_rules` can be 
 ## What you built
 
 An Advisor answers (`reply`), reads the negotiation (`context`), uses a language model with your
-persona, speaks up on its own (`on_start`, `on_turn`, `on_end`, `notify`, `ask`) and shows charts
-(`say`). That is all an Advisor can do, and all it needs.
+persona, speaks up on its own (`on_start`, `on_turn`, `on_end`, `notify`, `ask`), shows charts
+(`say`) and fills in offers for the participant to send (`set_offer`, `TurnReply`). That is all an
+Advisor can do, and all it needs.
 
 - [Assistant types](../guide/assistant-types.md) explains how a study runs Advisors.
 - The [Assistant guide](../guide/assistant.md) lists every setting, including the language model,

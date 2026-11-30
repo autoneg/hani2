@@ -29,6 +29,22 @@ Two types of Assistant, and a lighter prompt for the full one.
   of the rest in its system prompt, and `describe_function` / `call_function` to use them.
   `function_schemas: all` (a setting or a class attribute) brings back the old behaviour. Calls
   through the index are gated and recorded as the function they name.
+- **The starting offer** (a new ability, `starting_offer`, off by default; Copilots and Advisors).
+  `on_turn` may return a `TurnReply` (`from hani2.assistant import TurnReply`) with any or all of
+  `say` (the chat), `offer` and `message`: the offer and message the participant's action panel
+  starts with this turn. The turn waits up to `starting_offer_wait` seconds (default 5) for it;
+  no answer, a late one or invalid values leave the usual start (the last offer, else the best one).
+  See [The participant's turn](guide/assistant.md#the-participants-turn).
+- **Lifecycle hooks for every Assistant.** `on_start`, `on_turn` and `on_end` now belong to every
+  Assistant, not only the Advisor, and receive the live negotiation (`state`) when they take an
+  argument. `set_offer` and `set_message` fill the participant's offer and message from code.
+- **The built-in Advisor comments on each offer** the participant receives, in one short line, and
+  with `starting_offer` starts their counter-offer (`advisor_turn_notes`, on by default).
+- **Move the Advisor's chat.** On the Advisor screen the chat can go full height beside the scenario
+  information, pop out into a window, and be pinned back where it was.
+- **Advisors fill in offers when asked.** An Advisor may now fill in the participant's offer and
+  message (`fill_offer`, `fill_text`, never sending them); the built-in Advisor does it only when
+  the participant asks.
 - `make_session(assistant_type=...)` runs a headless session of either type; `:tutorial` and
   `:default` follow the study's type; the library shows each Assistant's type.
 

@@ -93,6 +93,7 @@ DEFAULT_CAPABILITIES: dict[str, bool] = {
     "tool_use": True,
     "llm_tool": True,
     "llm_features": True,
+    "starting_offer": False,
     "private_info": True,
     "opponent_model": True,
     "opponent_utility": False,
@@ -155,9 +156,15 @@ DEFAULT_ASSISTANT_SETTINGS: dict[str, Any] = {
     "autonomy": "full",
     "capabilities": dict(DEFAULT_CAPABILITIES),
     "proactive": {"on_negotiation_started": False, "on_action_requested": False, "on_negotiation_ended": False},
+    # with the starting_offer ability: seconds the participant's turn waits for the Assistant's on_turn
+    # (its starting offer and message); later, or nothing, and the action panel starts as usual
+    "starting_offer_wait": 5.0,
     "system_prompt": DEFAULT_SYSTEM_PROMPT,
     # the built-in Advisor's instructions (empty: its own default prompt)
     "advisor_system_prompt": "",
+    # the built-in Advisor says a short word on every offer the participant receives (and, with the
+    # starting_offer ability, starts their counter-offer); off: it speaks only when asked
+    "advisor_turn_notes": True,
     # how a Copilot's language model meets the built-in functions: index (a one-line index in the
     # system prompt; the model reads and runs one through describe_function / call_function) or all
     # (every granted function's full schema with every request)

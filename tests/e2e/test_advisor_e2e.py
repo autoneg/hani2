@@ -63,3 +63,34 @@ def test_the_advisor_screen_on_a_phone_has_three_tabs(e2e_browser, advisor_serve
         expect(p.locator("aside[aria-label=Assistant]")).to_be_visible()
     finally:
         ctx.close()
+
+
+def test_the_advisor_goes_full_height_pops_out_and_pins_back(e2e_browser, advisor_server):
+    ctx, p = _page(e2e_browser, advisor_server, viewport={"width": 1440, "height": 900})
+    try:
+        p.goto("/play")
+        screen = p.locator("[data-advisor-screen=columns]")
+        expect(screen).to_have_attribute("data-advisor-place", "below")
+        assistant = p.locator("aside[aria-label=Assistant]")
+        tools = screen.locator("[data-region=tools]")
+        assistant.get_by_role("button", name="Full height").click()
+        expect(screen).to_have_attribute("data-advisor-place", "side")
+        # the chat has its own full-height column right of the scenario information
+        box, tbox = assistant.bounding_box(), tools.bounding_box()
+        assert box["x"] >= tbox["x"] + tbox["width"] - 2 and box["height"] > 700 and tbox["height"] > 700
+        assistant.get_by_role("button", name="Pop out").click()
+        window = p.get_by_test_id("advisor-window")
+        expect(window).to_be_visible()
+        expect(screen).to_have_attribute("data-advisor-place", "window")
+        window.get_by_role("button", name="Pin back").click()
+        expect(window).to_have_count(0)
+        expect(screen).to_have_attribute("data-advisor-place", "side")  # back where it was
+        assistant.get_by_role("button", name="Under the scenario information").click()
+        expect(screen).to_have_attribute("data-advisor-place", "below")
+        assistant.get_by_role("button", name="Pop out").click()
+        p.get_by_test_id("advisor-window").get_by_role("button", name="Pin back").click()
+        expect(screen).to_have_attribute("data-advisor-place", "below")
+        p.reload()
+        expect(p.locator("[data-advisor-screen=columns]")).to_have_attribute("data-advisor-place", "below")
+    finally:
+        ctx.close()

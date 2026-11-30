@@ -335,6 +335,7 @@ A capability is one thing the agent may do. Each capability that is not effectiv
 | `tool_add` | Add tools | Add new tools to the participant's screen during the session, and remove the ones it added | `add_tool`, `remove_tool` |
 | `tool_use` | Use tools | Read the participant's tools and use their inputs and buttons | `read_tool`, `use_tool` |
 | `llm_tool` | Answer the LLM tool | Write the suggestions of the participant's [LLM offer tool](offer-generators.md#llm) itself, with what it knows and the conversation (otherwise the tool asks its own model); also needs `fill_offer` and/or `fill_text` for the tool's mode | none (`suggest_offer`, called by the tool) |
+| `starting_offer` | Set the starting offer | Choose the offer and the message the participant's action panel starts with on each of their turns, through the return value of `on_turn` (off by default; also needs `fill_offer` for the offer and `fill_text` for the message). When it gives none, or not within `starting_offer_wait` seconds, the panel starts as usual: the participant's last offer, else their best one (see [The participant's turn](#the-participants-turn)) | none (`on_turn`, called by the session) |
 | `llm_features` | Answer the AI features | Answer the interface's own AI features: **Write message** and the message written when an offer is sent without one (`auto_generate`) need `fill_text`; **Offer from message** and the offer read from a sent message (`auto_extract`) need `fill_offer`. The default uses the study's own prompts on the Assistant's model (see [The interface's AI features](#the-interfaces-ai-features)); otherwise the interface asks its own model | none (`write_message`, `offer_from_message`, called by the interface) |
 | `private_info` | Its own information | Use what only it knows in this negotiation (past negotiations, market research, part of the participant's preferences); offered only when the human and the Assistant know different things (see [Who knows what](information.md)) | `get_private_information`, `show_past_negotiation` |
 | `opponent_model` | Estimate the opponent | Share its estimate of what the opponent wants; the participant's Negotiation Plot and Utility-based Selector then show it, marked as an estimate (see [Estimating the opponent](#estimating-the-opponent)) | `set_opponent_estimate` |
@@ -579,6 +580,44 @@ Earlier versions fell back to the built-in Assistant here; leave `agent_class` e
 
 A ready-to-copy starting point lives in `examples/agent_template` in the source repository (`my_agent.py`, `settings.example.json` and an offline test).
 
+### The participant's turn
+
+`on_start`, `on_turn` and `on_end` are called on every Assistant, Copilot or Advisor, with the live
+negotiation (`state`, the dict `context()` returns). Each may return text for the chat. `on_turn`
+may also choose how the participant's action panel starts this turn, returning any or all of these
+at once:
+
+```python
+from hani2.assistant import Assistant, TurnReply
+
+
+class Starter(Assistant):
+    def on_start(self, state):
+        return f"{len(state['issues'])} issues to settle. I will suggest an offer on each of your turns."
+
+    def on_turn(self, state):
+        theirs = state["partner_offer"]  # None when the participant opens
+        if theirs is None:
+            return None
+        return TurnReply(say="I started your offer from theirs; check it before sending.",
+                         offer=theirs, message="Let's build on your proposal.")
+```
+
+A plain dict with the keys `say`, `offer` and `message` works too. The offer and the message are
+used only when the admin grants `starting_offer` (off by default) together with `fill_offer` (for
+the offer) and `fill_text` (for the message), and the participant has not switched these off. The
+turn waits up to `starting_offer_wait` seconds (assistant_settings.json, default 5) for `on_turn`
+before it is shown. When `on_turn` returns no offer, answers later, fails or gives values that are
+not valid, the panel starts as usual: the participant's last offer, else their best one. Issues the
+offer leaves out, and issues only the participant may set, keep that start too. Nothing is ever
+sent for the participant. Without `starting_offer`, `on_turn` still runs once per turn and what it
+says reaches the chat.
+
+`on_turn` waits for `on_start` to finish, so the first turn can rely on what `on_start` learned. The
+built-in Assistants (the language-model Copilot and Advisor) do not override `on_turn`, and a
+[self-hosted Assistant](self-hosting.md) does not take part yet: for them the panel always starts
+as usual.
+
 ### Threading
 
 Agent code runs in worker threads, never on the server's event loop. It may block on a language model or on `ask_user()` without freezing the interface. Use `run_on_doc(fn)` to read or change session state atomically; it runs `fn` under the session lock and returns its result. Hold it briefly.
@@ -590,13 +629,15 @@ Agent code runs in worker threads, never on the server's event loop. It may bloc
 | `build_system_prompt() -> str` | At construction | Returns `settings["system_prompt"]`. |
 | `make_dispatcher() -> ToolDispatcher` | At construction | Builds `dispatcher_class(self)`. |
 | `handle_user_message(text)` | The participant sends a chat message | Answers a pending question, otherwise runs a model turn with the current state attached. |
-| `on_event(event_name, nmi=None)` | `negotiation_started`, `action_requested`, `negotiation_ended` | Runs autopilot turns, then proactive turns if enabled. Call `super().on_event(...)` if you still want those. |
+| `on_start(state)`, `on_turn(state)`, `on_end(state)` | The negotiation starts; the participant's turn begins; the negotiation ends | Nothing. Return `None`, text for the chat, or (`on_turn`) a `TurnReply` with any or all of `say`, `offer` and `message` (see [The participant's turn](#the-participants-turn)). `state` is the live negotiation (the dict `context()` returns); write the hook without it (`def on_turn(self)`) if you do not need it. |
+| `on_event(event_name, nmi=None)` | `negotiation_started`, `action_requested`, `negotiation_ended` | Runs autopilot turns, then `on_start` / `on_turn` / `on_end`, then proactive turns if enabled. Call `super().on_event(...)` if you still want those. |
 | `proactive_note(event_name) -> str \| None` | Before a proactive turn | A short instruction per event. Return `None` to stay silent. |
 | `on_draft_changed(draft)` | The participant edits the counter-offer | The reserved-value warning. |
 | `on_panel_action(panel_id, action, payload)` | A button in one of the agent's panels is clicked | Sends `(panel <id>) clicked <action>` to the model. |
 | `suggest_offer(instruction, mode="both") -> dict \| None` | The participant presses **Generate** in the [LLM offer tool](offer-generators.md#llm) (`mode`: `both`, `outcome_only`, `text_only`; an empty instruction arrives as "Recommend an offer, ...") | One `_complete` call with functions switched off, on the agent's system prompt and conversation plus the current state, asking for JSON; returns `{"outcome": {issue: value} or None, "text": ..., "error": ...}` and adds a plain-language note of the request and the suggestion to the conversation. Returns `None` (the tool uses its own prompt) when the agent is switched off, lacks `llm_tool` or `fill_offer` / `fill_text` for the mode (`answers_llm_tool(mode)`), or its model is a harness. |
 | `write_message(offer, wait=15.0) -> dict \| None` | The interface wants a message to the opponent for the participant's counter-offer `offer` (`{issue: value}`): **Write message**, or an offer sent without a message under `auto_generate` | The study's `generation_prompt` (as [Language models](llms.md#prompt-templates) describes, filled with what the Assistant may know) on the agent's model, system prompt and conversation, functions off; returns `{"text": ..., "error": ...}` and notes the message in the conversation. Returns `None` (the interface asks its own model) without `llm_features` and `fill_text` (`answers_llm_feature("write_message")`), without a chat model, when its model fails, or while the agent stays busy for `wait` seconds. |
 | `offer_from_message(text, wait=15.0) -> dict \| None` | The interface wants the offer in the participant's message `text`: **Offer from message**, or a message sent under `auto_extract` | The study's `extraction_prompt` on the agent's model, as for `write_message`; returns `{"outcome": {issue: value} or None, "error": ...}` (`outcome` `None` and no error: the message holds no offer). `None` as for `write_message`, with `fill_offer`. |
+| `set_offer(values)`, `set_message(text)` | You call them | Fill the participant's offer fields (`{issue: value}`; issues left out keep their values) or their message to the opponent; neither is sent. Need `fill_offer` / `fill_text`. |
 | `_complete(tools, force_action=False, no_tools=False) -> dict` | Each model call | One `litellm.completion` (`no_tools=True`: the last call after the tool rounds run out, with functions switched off). Replace it to use another backend; return `{"role": "assistant", "content": ..., "tool_calls": [...]}`. |
 | `_context_snapshot() -> str \| None` | Before a chat, proactive, panel or autopilot turn | `context()` as indented JSON under `[Current negotiation state]`, put before the turn's message; `None` when `context()` fails. |
 | `_run_turn(user_text=None, system_note=None, context_note=None, force_action=False, output_channel="chat") -> set[str]` | For every model turn | Appends the message, then (unless a harness connection answers the turn) calls `_complete` and runs the returned tool calls until the model answers without tools, at most `max_tool_iterations` (10) rounds. Returns the names of the functions run. |
