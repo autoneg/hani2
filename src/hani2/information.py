@@ -88,8 +88,9 @@ DEFAULT_NEGOTIATORS = ["BoulwareTBNegotiator", "LinearTBNegotiator", "ConcederTB
 #: The defaults: the human and the Assistant know the same things (nothing is split).
 DEFAULTS: dict[str, Any] = {
     "past_negotiations": {
-        # the on/off switch: True uses past negotiations (``count`` of them, 10 when it is 0), False
-        # none at all; None: ``count`` decides
+        # the on/off switch: True uses past negotiations (``count`` of them, 10 when it is 0; all of
+        # them for the Assistant unless ``human_share`` is set), False none at all; None: ``count``
+        # decides. Unlike the rest of the information block, these keys merge across the layers.
         "enabled": None,
         # how many past negotiations exist for every scenario (0: none)
         "count": 0,
@@ -189,6 +190,9 @@ def resolve_settings(raw: dict | None) -> dict:
         from hani2.past_negotiations import DEFAULT_COUNT
 
         p["count"] = DEFAULT_COUNT
+    raw_p = (raw or {}).get("past_negotiations") if isinstance(raw, dict) else None
+    if p.get("enabled") is True and not (isinstance(raw_p, dict) and raw_p.get("human_share") is not None):
+        p["human_share"] = 0.0  # switched on without a share: every record is the Assistant's
     elif p.get("enabled") is False:
         p["count"] = 0
     for key in ("preferences", "opponent_preferences", "self_preferences", "self_reserved", "opponent_reserved"):
@@ -425,7 +429,8 @@ def _offer_dict(issues: list, outcome: Any) -> dict[str, Any] | None:
 
 
 def simulate_past_negotiations(scenario: Any, settings: dict, *, seed_text: str = "",
-                               runtime: dict | None = None, self_runner: Any = None) -> list[dict[str, Any]]:
+                               runtime: dict | None = None, self_runner: Any = None,
+                               models: Any = None) -> list[dict[str, Any]]:
     """Simulate ``settings["count"]`` past negotiations of ``scenario`` (the
     ``past_negotiations`` settings) under its six conditions (see :mod:`hani2.past_negotiations`);
     ``settings["human_role"]`` is the participant's role ("your side"). Deterministic for a given
@@ -434,7 +439,7 @@ def simulate_past_negotiations(scenario: Any, settings: dict, *, seed_text: str 
     from hani2.past_negotiations import generate
 
     return generate(scenario, settings, self_role=settings.get("human_role"), seed_text=seed_text,
-                    runtime=runtime, self_runner=self_runner)
+                    runtime=runtime, self_runner=self_runner, models=models)
 
 
 def load_past_conditions(folder: str | Path | None) -> dict[str, Any] | None:
@@ -1002,11 +1007,16 @@ def build_state(scenario: Any, *, human_index: int, settings: dict | None, scena
                 st.warnings.append(f"{len(from_file) - len(mine)} of the scenario's past negotiations were generated "
                                    f"for another role than {st.human_role!r} and are left out")
             from_file = mine
+        if from_file and pn.needs_runtime(pn.conditions(p)) and not all(r.get("runtime") for r in from_file):
+            st.warnings.append("the study asks for run-time agents, so the scenario's own past negotiations (played "
+                               "without them) are not used")
+            from_file = None
         if from_file:
             records, st.past_source = from_file[: p["count"]], "scenario"
             st.past_conditions = load_past_conditions(scenario_dir)
-        elif pn.needs_runtime(pn.conditions(p)):
-            # run-time agents: generated once the negotiation starts (NegotiationSession._start_past_negotiations)
+        elif pn.needs_runtime(pn.conditions(p)) or pn.uses_llm(pn.conditions(p)):
+            # run-time agents, or language-model agents too slow to play while a scenario loads: generated
+            # in the background once the negotiation starts (NegotiationSession._start_past_negotiations)
             st.past_pending, st.past_source = True, "runtime"
             st.past_conditions = pn.conditions(p)
         else:

@@ -553,6 +553,8 @@ class NegotiationSession:
             if not from_study and key in study_env:
                 continue  # the study folder's env.json is more specific than project.yaml
             v = projects.setting(key, None, ref=ref)
+            if key == "information" and isinstance(v, dict):
+                v = self._layered_past_negotiations(v, ref, study)
             if v is not None:
                 self.admin_prefs[key] = v
         opp = projects.setting("opponents", None, ref=ref)
@@ -567,6 +569,24 @@ class NegotiationSession:
             opp = self.study_mode_info.filled.get("opponents")  # a Paired study without opponents
         if opp:
             self.admin_prefs["opponent_types"] = [o.strip() for o in opp.split(",")] if isinstance(opp, str) else list(opp)
+
+    def _layered_past_negotiations(self, block: dict, ref: Any, study: Any) -> dict:
+        """``block`` (the study's or the project's ``information``) with its ``past_negotiations``
+        merged key by key over the layers below: env.json's, then the project's, then the study's.
+        So a study that only switches past negotiations on keeps the project's other choices. The
+        rest of the block replaces the one below as a whole."""
+        layers = [(self.admin_prefs.get("information") or {}).get("past_negotiations")]
+        try:
+            layers.append((projects.get_project(ref).defaults.get("information") or {}).get("past_negotiations"))
+        except Exception:  # noqa: BLE001
+            pass
+        if study is not None and isinstance(study.overrides.get("information"), dict):
+            layers.append(study.overrides["information"].get("past_negotiations"))
+        merged: dict = {}
+        for layer in layers:
+            if isinstance(layer, dict):
+                merged = information._deep_merge(merged, layer)
+        return {**block, "past_negotiations": merged} if merged else block
 
     #: the study's mode (see hani2.study_modes; ``None`` outside a study)
     study_mode_info: Any = None

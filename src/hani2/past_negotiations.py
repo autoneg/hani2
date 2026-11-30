@@ -110,6 +110,29 @@ def needs_runtime(c: dict) -> bool:
     return any((c.get(k) or {}).get("mode") == "runtime" for k in ("self_agent", "opponent_agent"))
 
 
+def uses_llm(c: dict) -> bool:
+    """Whether an agent the records may be played by talks to a language model (they are then
+    played in the background, once the negotiation starts, never while a scenario loads)."""
+    from hani2.agents import LLM_NEGOTIATORS
+
+    names = {str(x) for k in ("self_agent", "opponent_agent") for x in
+             [(c.get(k) or {}).get("agent")] + list((c.get(k) or {}).get("agents") or []) if x}
+    return any(n in LLM_NEGOTIATORS or n.split(":")[-1].split(".")[-1].startswith("LLM") for n in names)
+
+
+def realised(c: dict, runtime: dict | None = None) -> dict:
+    """The conditions as they were played: a ``runtime`` agent with no run-time agent to play it
+    (``runtime[side]`` empty: a person, a self-hosted opponent, no autopilot, or no session at
+    all) varied instead, so it says ``variable`` (``requested: runtime``)."""
+    out = copy.deepcopy(c)
+    runtime = runtime or {}
+    for key, side in (("self_agent", "self"), ("opponent_agent", "opponent")):
+        a = out.get(key) or {}
+        if a.get("mode") == "runtime" and not runtime.get(side):
+            out[key] = {**a, "mode": "variable", "requested": "runtime"}
+    return out
+
+
 _WORDS = {"same": "the same as in this negotiation", "similar": "similar to this negotiation's",
           "any": "unrelated to this negotiation's (drawn at random)"}
 
@@ -122,7 +145,11 @@ def _agent_words(a: dict, side: str) -> str:
         return ("the opponent you are facing now" if side == "opponent"
                 else "the participant's Assistant on autopilot (or its autopilot negotiator)")
     pool = a.get("agents") or []
-    return f"varies between records ({', '.join(pool)})" if pool else "varies between records"
+    text = f"varies between records ({', '.join(pool)})" if pool else "varies between records"
+    if a.get("requested") == "runtime":
+        text += (" — asked for the opponent faced, who could not play them" if side == "opponent"
+                 else " — asked for the Assistant on autopilot, which could not play them")
+    return text
 
 
 def conditions_text(c: dict | None) -> dict[str, str]:
@@ -310,7 +337,8 @@ def _offer_dict(issues: list, outcome: Any) -> dict[str, Any] | None:
     return {str(i.name): _plain(v) for i, v in zip(issues, outcome)}
 
 
-def play_negmas(os_: Any, roles: list[str], ufuns: list, specs: list[str], n_steps: int, name: str) -> dict:
+def play_negmas(os_: Any, roles: list[str], ufuns: list, specs: list[str], n_steps: int, name: str,
+                models: Any = None) -> dict:
     """Play one negotiation between ``specs`` (agent specs, see :func:`hani2.agents.make_agent`)
     with ``ufuns``. Returns ``{"steps", "agreement", "trace": [(step, role, outcome, text)],
     "ended_by"}``."""
@@ -320,7 +348,7 @@ def play_negmas(os_: Any, roles: list[str], ufuns: list, specs: list[str], n_ste
 
     m = SAOMechanism(outcome_space=os_, n_steps=n_steps, name=name, ignore_negotiator_exceptions=True)
     for r, u, spec in zip(roles, ufuns, specs):
-        m.add(make_agent(spec, {"name": r, "id": r}), ufun=u)
+        m.add(make_agent(spec, {"name": r, "id": r}, models=models), ufun=u)
     m.run()
     trace = []
     for row in m.full_trace:
@@ -335,7 +363,7 @@ def play_negmas(os_: Any, roles: list[str], ufuns: list, specs: list[str], n_ste
 
 def generate(scenario: Any, settings: dict, *, self_role: str | None = None, seed_text: str = "",
              runtime: dict[str, str | None] | None = None, self_runner: SelfRunner | None = None,
-             start: int = 0) -> list[dict[str, Any]]:
+             start: int = 0, models: Any = None) -> list[dict[str, Any]]:
     """``settings["count"]`` past negotiations of ``scenario`` under the conditions of ``settings``
     (resolved ``past_negotiations`` settings). ``self_role`` is your side's role (the participant's;
     default: the first role). ``runtime``: the run-time agents (``{"opponent": spec, "self":
@@ -400,7 +428,7 @@ def generate(scenario: Any, settings: dict, *, self_role: str | None = None, see
                     raise RuntimeError("the Assistant can play past negotiations only in a session")
                 res = self_runner(scenario, past, roles, si, specs[1 - si], c["n_steps"])
             else:
-                res = play_negmas(os_, roles, past, specs, c["n_steps"], f"past-{k + 1}")
+                res = play_negmas(os_, roles, past, specs, c["n_steps"], f"past-{k + 1}", models=models)
         except Exception:  # noqa: BLE001
             traceback.print_exc()
             continue
@@ -470,7 +498,7 @@ def generate_for(scenario: Any, settings: dict, *, roles: list[str] | None = Non
     out: list[dict[str, Any]] = []
     for r in roles:
         out += generate(scenario, settings, self_role=r, seed_text=f"{seed_text}|{r}", start=len(out))
-    c = conditions(settings)
+    c = realised(conditions(settings))  # no session here: run-time agents varied
     c["roles"] = roles
     c["count"] = len(out)
     return out, c

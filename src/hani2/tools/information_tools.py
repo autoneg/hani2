@@ -132,8 +132,10 @@ class PastNegotiationsTool(Tool):
         others = [i for i in st.assistant_past if i not in st.human_past]
         intro = (f"You have {len(mine)} past negotiation{'s' if len(mine) != 1 else ''} in this scenario."
                  + _holder_text(len(others), bool(others)))
-        views = [past_view(sess, r) for r in mine]
-        utilities = st.past_utilities("human")
+        # read by the Assistant (it may, when it holds every record shown): never the opponent's side
+        who = "assistant" if sess.current_viewer() == "assistant" else "human"
+        views = [past_view(sess, r, who=who) for r in mine]
+        utilities = st.past_utilities(who)
         rows = []
         for v in views:
             row = {"Id": v["id"], "Result": v["agreement_text"] if v["result"] == "agreement" else "No agreement",

@@ -66,6 +66,10 @@ def start(session: "NegotiationSession", partner: Any) -> None:
     scenario = session.scenario
     runtime, warnings = runtime_agents(session, partner)
     st.warnings.extend(warnings)
+    from hani2.past_negotiations import realised
+
+    if st.past_conditions:  # what is played, not only what was asked for
+        st.past_conditions = {**realised(st.past_conditions, runtime), "count": st.past_conditions.get("count")}
     from hani2 import information as info
 
     p = dict(st.settings["past_negotiations"])
@@ -85,6 +89,7 @@ def start(session: "NegotiationSession", partner: Any) -> None:
                 runner = assistant_runner(session) if runtime.get("self") == "Assistant" else None
                 records = info.simulate_past_negotiations(
                     scenario, {**p, "human_role": st.human_role}, runtime=runtime, self_runner=runner,
+                    models=getattr(session, "models", None),
                     seed_text=f"{getattr(scenario.outcome_space, 'name', '')}|{sdir or ''}|{st.human_role}")
                 if key and records:
                     with _LOCK:
@@ -137,8 +142,13 @@ def assistant_runner(parent: "NegotiationSession"):
         from hani2.support_agent.runtime import create_support_agent_for
         from hani2.testing import _Collector
 
-        s = _PastSession(f"past:{uuid.uuid4().hex[:10]}", f"past_{parent.user}"[:60], mode="simulated",
-                         query={"opponents": str(opponent_spec)}, hub=_Collector(), study=parent.study_ref)
+        # a throwaway user (its results folder is removed afterwards); events.SILENT_PREFIX keeps the
+        # session out of the event log and the recordings
+        tag = uuid.uuid4().hex[:10]
+        user = f"_past_{tag}"
+        s = _PastSession(f"past:{tag}", user, mode="simulated", query={"opponents": str(opponent_spec)},
+                         hub=_Collector(), study=parent.study_ref)
+        folder = s.ss["user_path"]  # in the study's results folder
         try:
             s.trust_url_opponents = True  # the opponent spec comes from this server, not a browser
             s.admin_prefs["n_steps"] = n_steps
@@ -190,5 +200,8 @@ def assistant_runner(parent: "NegotiationSession"):
                 s.close()
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
+            import shutil
+
+            shutil.rmtree(folder, ignore_errors=True)
 
     return run

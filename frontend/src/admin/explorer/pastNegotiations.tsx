@@ -186,6 +186,7 @@ function Generate({ st, token, onStarted }: { st: any; token: string; onStarted:
   const put = (k: keyof Form, v: any) => setF((x) => ({ ...x, [k]: v }));
   const choices = (st.choices ?? ["same", "similar", "any"]).map((v: string) => ({ value: v, label: CHOICE_LABEL[v] ?? v }));
   const go = async () => {
+    if (st.file && f.save && !window.confirm(`Replace ${shortPath(st.file)}? Its records (and any edits made by hand) are lost.`)) return;
     setBusy(true);
     try {
       await api(`/api/admin/scenarios/past/${enc(token)}`, {

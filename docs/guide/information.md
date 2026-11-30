@@ -92,13 +92,17 @@ a **Simulated past negotiations** row at the top of its *Information* settings:
 ```yaml title="study.yaml"
 information:
   past_negotiations:
-    enabled: true        # 10 past negotiations per scenario, unless count says how many
-    human_share: 0       # all of them for the Assistant
+    enabled: true        # 10 past negotiations per scenario, all of them for the Assistant
 ```
 
-`enabled: false` switches them off whatever `count` says. When `enabled` is not set, `count`
-decides, and its default of 0 means none. A study's `information` block replaces the project's
-as a whole, so put every key the study needs in it.
+Switched on this way, every record goes to the Assistant: it knows something the human does
+not. Set `human_share` to give the human some of them too. `enabled: false` switches them off
+whatever `count` says. When `enabled` is not set, `count` decides, and its default of 0 means
+none.
+
+The `past_negotiations` keys merge across the layers, key by key: env.json, then the project, then
+the study. So a study that only says `enabled: true` keeps the project's conditions, share and tool
+access. The rest of a study's `information` block replaces the project's as a whole.
 
 ### Six conditions
 
@@ -139,7 +143,11 @@ Six independent choices decide how the past negotiations relate to the negotiati
       recordings. An Advisor does not negotiate, so with one the agents vary.
 
     Run-time records are played in the background once the negotiation starts. Until they are
-    ready, the tools say so and the Assistant is told they are on their way.
+    ready, the tools say so and the Assistant is told they are on their way. Records with a
+    language-model agent are played the same way, never while a scenario loads. When a run-time
+    agent cannot play, the conditions say what happened instead (`mode: variable`,
+    `requested: runtime`). A scenario file played without run-time agents is not used by a study
+    that asks for them.
 
 - `keep: full` (the default) keeps every message with its text. `keep: offers` keeps only the
   offers exchanged.

@@ -464,7 +464,7 @@ export function InformationRows({ value, onChange, inherit }: { value: any; onCh
   };
   return (
     <>
-      <Row label="Simulated past negotiations" help="information.past_negotiations.enabled" hint="information.past_negotiations.enabled: Yes uses past negotiations of the scenario (its own file, else simulated; 10 unless Past negotiations says how many), No uses none">
+      <Row label="Simulated past negotiations" help="information.past_negotiations.enabled" hint="information.past_negotiations.enabled: Yes uses past negotiations of the scenario (its own file, else simulated; 10 unless Past negotiations says how many), all for the Assistant unless Participant's share is set; No uses none. Past-negotiation settings merge from the general settings to the project and the study">
         {yesNo(info.past_negotiations?.enabled, (x) => set("past_negotiations", "enabled", x), "Simulated past negotiations")}
       </Row>
       <Row label="Participant knows" help="information.preferences.human" hint="information.preferences.human: which part of their own preferences the participant sees">{sel("preferences", "human", "Participant knows", parts)}</Row>

@@ -432,9 +432,11 @@ More: [Information](information.md#decisions-only-the-human-makes).
 `information.past_negotiations.enabled`: *The on/off switch of past negotiations, in general, for a project or for a study*
 
 Yes: every scenario comes with past negotiations — its own `_past_negotiations.yaml` when it has one,
-else simulated ones (10, unless **Past negotiations** says how many). No: none at all, whatever the
-count. Empty: the count decides (0, the default, is none). Who holds them is set by **Participant's
-share**; the Assistant reads its records through its functions, and admins explore them with the
+else simulated ones (10, unless **Past negotiations** says how many) — and all of them go to the
+Assistant unless **Participant's share** is set. No: none at all, whatever the count. Empty: the count
+decides (0, the default, is none). The past-negotiation settings merge key by key from the general
+settings to the project and the study, so a study that only flips this switch keeps the project's
+other choices. The Assistant reads its records through its functions; admins explore them with the
 Related Negotiations tool.
 
 More: [Information](information.md#past-negotiations).

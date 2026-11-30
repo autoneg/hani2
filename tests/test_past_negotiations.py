@@ -165,6 +165,22 @@ def test_the_switch():
     assert len(s.information.past) == 3
 
 
+def test_switched_on_without_a_share_the_assistant_holds_them():
+    s = session_with({"past_negotiations": {"enabled": True, "count": 4}})
+    assert s.information.assistant_past == ["P1", "P2", "P3", "P4"] and not s.information.human_past
+    s = session_with({"past_negotiations": {"enabled": True, "count": 4, "human_share": 0.5}})
+    assert len(s.information.human_past) == 2
+
+
+def test_the_switch_merges_over_the_project(hani2_home):
+    projects.create_project("PM", defaults={"information": {"past_negotiations": {
+        "count": 3, "opponent_preferences": "any", "tool": "everyone"}}})
+    projects.create_study("PM/s", information={"past_negotiations": {"enabled": True}})
+    s = make_session(study="PM/s")
+    p = s.information.settings["past_negotiations"]
+    assert len(s.information.past) == 3 and p["opponent_preferences"] == "any" and p["tool"] == "everyone"
+
+
 def test_the_switch_in_a_study(hani2_home):
     projects.create_project("PN", defaults={"information": {"past_negotiations": {"enabled": False}}})
     projects.create_study("PN/off")
@@ -318,3 +334,63 @@ def test_the_explorer_generates_saves_and_shows(hani2_home):
     det = a.past_detail(tok, n["id"])
     assert det["messages"] and det["figure"]["data"]
     assert len(info.load_past_file(folder)) == 3  # saved with the scenario
+
+
+# --------------------------------------------------------------------------- #
+# What is shown is what was played; nothing leaks or is left behind            #
+# --------------------------------------------------------------------------- #
+def test_the_old_tool_read_by_the_assistant_hides_the_opponent():
+    s = session_with({"past_negotiations": {"enabled": True, "count": 2, "shared": True, "utilities": "both"}})
+    t = tool(s, "Past Negotiations")
+    assert not s.tool_private_to_human(t)  # every record is the Assistant's too: it may read the tool
+    human = json.dumps(render(s, "Past Negotiations"), default=str)
+    assert "Opponent got" in human
+    read = s.support_agent.dispatcher.execute("read_tool", {"name": "Past Negotiations"})
+    assert read["ok"] and "Opponent got" not in json.dumps(read, default=str) and "Worth to opponent" not in json.dumps(read, default=str)
+
+
+def test_conditions_say_what_was_played():
+    # an Advisor does not negotiate: your side's agents varied, and the conditions say so
+    s = session_with({"past_negotiations": {"enabled": True, "count": 1, "self_agent": "runtime"}},
+                     assistant_type="advisor")
+    s.start()
+    assert s.wait(lambda: not s.information.past_pending, 30)
+    a = s.information.past_conditions["self_agent"]
+    assert a["mode"] == "variable" and a["requested"] == "runtime"
+    assert "could not play" in pn.conditions_text(s.information.past_conditions)["who negotiated for your side"]
+    # files written outside a session say the same
+    _, c = pn.generate_for(trade(), pn.settings_for(count=1, opponent_agent="runtime"))
+    assert c["opponent_agent"]["mode"] == "variable" and c["opponent_agent"]["requested"] == "runtime"
+
+
+def test_a_runtime_study_does_not_take_a_file_played_without_runtime_agents(tmp_path):
+    from hani2.scenario_store import save_scenario
+
+    sc = trade()
+    folder = tmp_path / "Trade" / "0000Trade"
+    save_scenario(sc, folder)
+    recs, cond = pn.generate_for(sc, pn.settings_for(count=2), roles=["Buyer"])
+    info.write_past_file(folder, recs, cond)
+    st = info.build_state(sc, human_index=[u.name for u in sc.ufuns].index("Buyer"), scenario_dir=str(folder),
+                          settings={"past_negotiations": {"enabled": True, "opponent_agent": "runtime"}})
+    assert st.past_pending and not st.past and any("run-time" in w for w in st.warnings)
+
+
+def test_the_hidden_assistant_session_leaves_nothing_in_a_study(hani2_home, scripted):
+    from hani2 import events, results
+    from hani2.config import results_root
+
+    write_settings(hani2_home, "autopilot_settings.json", {"allowed": True, "driver": "Assistant", "step_delay": 0})
+    scripted(*([("submit_counter_offer", {"message": "auto"})] * 200))
+    projects.create_project("PAST", defaults={"information": {"past_negotiations": {
+        "enabled": True, "count": 1, "human_share": 0, "self_agent": "runtime", "n_steps": 4}}})
+    projects.create_study("PAST/s1")
+    s = make_session(study="PAST/s1", n_steps=4)
+    s.start()
+    assert s.wait(lambda: not s.information.past_pending, 60)
+    assert s.information.past and s.information.past[0]["agents"][s.information.human_role] == "Assistant"
+    with projects.use_study(s.study_ref):
+        assert not any(str(r.get("id", "")).startswith("past:") for r in events.query_sessions())
+        assert not any(e.get("session_id", "").startswith("past:") for e in events.query_events(limit=10_000))
+        assert not [p.name for p in results_root().iterdir() if p.name.startswith("_past_")]
+        assert results.read_all_results().empty

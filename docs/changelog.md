@@ -10,7 +10,9 @@
   whether to keep every message or only the offers. They are saved with the records and shown to
   the admin, the tool and the Assistant.
 - **An on/off switch**, `information.past_negotiations.enabled`, in general, per project or per
-  study.
+  study. Switched on, every record goes to the Assistant unless `human_share` is set. The
+  `past_negotiations` keys now merge across the layers, so a study that only flips the switch keeps
+  the project's other choices.
 - **`hani2 generate --past`** writes past negotiations when making scenarios.
   `hani2 scenario past` takes the new conditions.
 - **The scenario explorer** generates them for a scenario and shows a summary table and each

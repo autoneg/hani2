@@ -358,7 +358,8 @@ def test_study_setting(hani2_home):
     assert s.information.human_past == ["P1", "P2"]
     projects.create_study("SPLIT/s2", information={"preferences": {"human": "weights"}})
     s2 = make_session(study="SPLIT/s2")
-    assert not s2.information.past and s2.information.human_prefs == "weights"  # a study's block replaces the project's
+    # a study's block replaces the project's, except past_negotiations, which merges key by key
+    assert s2.information.human_prefs == "weights" and s2.information.human_past == ["P1", "P2"]
 
 
 def test_cli_writes_past_negotiations(tmp_path):
