@@ -234,6 +234,27 @@ def _fmt(pool: list[str]) -> str:
     return "[" + ", ".join(pool) + "]"
 
 
+def assistant_type_problems(value: Any, assistants: list[str]) -> list[str]:
+    """``assistant_type`` must name a type, and the Assistant classes the pool names directly must
+    be of that type (see :mod:`hani2.assistant_types`; groups and hosted Assistants are checked
+    when a session loads them)."""
+    from hani2 import assistant_types
+
+    if not assistant_types.valid(value):
+        return [f"assistant_type is {value!r}; use copilot (the full Assistant) or advisor (an Assistant that "
+                "only talks)"]
+    kind = assistant_types.normalise(value)
+    out = []
+    for a in assistants:
+        if a.lower() == NO_ASSISTANT or (":" not in a and "." not in a) or a.startswith((":", "@")):
+            continue
+        t = assistant_types.spec_type(a)
+        if t is not None and t != kind:
+            out.append(f"assistants lists {a}, a{'n Advisor' if t == 'advisor' else ' Copilot'}, but assistant_type "
+                       f"is {kind}; a study runs only Assistants of its type")
+    return out
+
+
 def check_settings(settings: dict[str, Any], kind: str = "none", *, explicit_fallback: bool | None = None,
                    where: str = "", env_opponents: Any = None) -> ModeInfo:
     """Check merged study settings (``study_mode``, ``opponents``, ``assistants``, ``pairing``)
@@ -265,6 +286,7 @@ def check_settings(settings: dict[str, Any], kind: str = "none", *, explicit_fal
                            f"false); keep one")
     info.errors += [pre + p for p in han_year_problems(opponents)]
     info.errors += [pre + p for p in han_year_problems(pairing.get("fallback_opponents"), "pairing.fallback_opponents")]
+    info.errors += [pre + p for p in assistant_type_problems(settings.get("assistant_type"), assistants)]
     mode = info.declared
     if mode is None:
         return info

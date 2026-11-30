@@ -124,7 +124,7 @@ def test_capabilities_switch_off_tool_functions(hani2_home):
     sa = s.support_agent
     assert not sa.read_tool("Preferences")["ok"]
     assert not sa.add_tool("Trace")["ok"]
-    names = [f["function"]["name"] for f in sa.dispatcher.schemas()] if hasattr(sa.dispatcher, "schemas") else []
+    names = [f["function"]["name"] for f in sa.dispatcher.all_schemas()] if hasattr(sa.dispatcher, "schemas") else []
     assert "use_tool" not in names and "add_tool" not in names
 
 
@@ -141,8 +141,9 @@ def test_llm_agent_discovers_and_uses_tools(scripted, hani2_home):
         "I used the Gadget.",
     )
     chat(s, "use your tools")
-    for fn in ("list_tools", "read_tool", "use_tool", "add_tool"):
-        assert fn in llm.calls[0]["tools"]
+    for fn in ("list_tools", "read_tool", "use_tool", "add_tool"):  # in the index of the system prompt
+        assert fn not in llm.calls[0]["tools"] and f"- {fn}:" in s.support_agent.messages[0]["content"]
+    assert "call_function" in llm.calls[0]["tools"]
     g = next(t for t in s.tools if t.name == "Gadget")
     assert g.values["level"] == 9 and g.values["n"] == 1
     tool_msgs = [m for m in s.support_agent.messages if m.get("role") == "tool"]
@@ -208,7 +209,7 @@ def test_list_tools_with_only_tool_use(hani2_home):
     from hani2.support_agent.settings import DEFAULT_CAPABILITIES
 
     s = make_session(support_settings={"capabilities": {**DEFAULT_CAPABILITIES, **caps}})
-    names = [f["function"]["name"] for f in s.support_agent.dispatcher.schemas()]
+    names = [f["function"]["name"] for f in s.support_agent.dispatcher.all_schemas()]
     assert "list_tools" in names and "read_tool" in names and "add_tool" not in names
 
 

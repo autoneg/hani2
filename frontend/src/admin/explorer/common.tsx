@@ -9,7 +9,7 @@ import { Toggle } from "../controls/Toggle";
 import { Note } from "../schema";
 import { toast } from "../toast";
 import { Upload } from "./Upload";
-import { forgetDescriptions, link, removeItem, saveGroup, SOURCE_LABEL, upload, type AddResult } from "./library";
+import { ASSISTANT_TYPE_LABEL, forgetDescriptions, link, removeItem, saveGroup, SOURCE_LABEL, upload, type AddResult } from "./library";
 import type { Adapter, ExGroup, ExItem } from "./types";
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
@@ -145,6 +145,7 @@ export function ItemInfo({ adapter, item, layer, groups, onChanged }: { adapter:
         {i.title && i.title !== i.name && <InfoRow label="Title" value={i.title} />}
         <InfoRow label="Description" value={i.description || "No description"} />
         <InfoRow label="Source" value={`${SOURCE_LABEL[i.source] ?? i.source}${i.layer ? ` at ${i.layer}` : ""}`} hint={i.source === "registered" ? "Made available another way: a plugin, env.json, an environment variable or a group file" : undefined} />
+        {adapter.kind === "assistants" && <InfoRow label="Type" value={i.assistant_type ? ASSISTANT_TYPE_LABEL[i.assistant_type] ?? i.assistant_type : "Unknown until it runs (a hosted Assistant takes the study's type)"} hint="Copilot: the full Assistant. Advisor: only talks, on a fixed screen. A study runs only Assistants of its type (Projects: Assistant type)" />}
         {i.spec && i.spec !== i.name && <InfoRow label="Class" value={i.spec} mono />}
         {i.path && <InfoRow label={i.source === "linked" ? "Linked path" : "Path"} value={shortPath(i.path)} mono />}
         <InfoRow label={`In ${adapter.groupNouns}`} value={i.groups.length ? i.groups.join(", ") : "none"} />

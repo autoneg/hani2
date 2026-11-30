@@ -30,7 +30,7 @@ from hani2.hosting.protocol import (PROTOCOL, HostedError, encode_outcome_space,
                                     recorded_spec)
 from hani2.support_agent.runtime import SupportAgent, _executed_name
 
-_CLASSES: dict[str, type] = {}
+_CLASSES: dict[tuple[str, str], type] = {}
 
 #: fire-and-forget actions a host may send: the Assistant helper they run (with its own capability checks)
 ACTIONS = ("post", "toast", "show_on_board", "message_user", "pin_message", "unpin_message", "highlight",
@@ -54,6 +54,8 @@ class RemoteAssistant(SupportAgent):
     is_remote = True
     #: the host brings its own language model: the session never resolves the Assistant's chain for it
     brings_own_model = True
+    #: the host gets every granted function's schema (it decides how its model meets them)
+    function_schemas = "all"
     #: seconds one turn may take, every round trip and function call included (at least the endpoint's
     #: per-call time limit)
     turn_deadline: float = 120.0
@@ -127,7 +129,7 @@ class RemoteAssistant(SupportAgent):
         return {"capabilities": sorted(c.value for c in caps.effective()), "autonomy": caps.autonomy.value,
                 "user_enabled": self.user_enabled, "autopilot": self.autopilot,
                 "proactive_delivery": self.user_proactive_delivery,
-                "functions": self.dispatcher.schemas()}
+                "functions": self.dispatcher.all_schemas()}
 
     def _ensure_session(self) -> str:
         with self._lifecycle:
@@ -179,8 +181,8 @@ class RemoteAssistant(SupportAgent):
                     self.session.set_autopilot(False)
                     return {"ok": True}
                 return {"ok": False, "error": "a hosted Assistant cannot switch the autopilot on"}
-            if name == "post":
-                args = {"text": args.get("text", "")}  # never another author (``user``)
+            if name == "post":  # never another author (``user``), and no picture file of this server
+                args = {"text": args.get("text", ""), "chart": args.get("chart"), "caption": args.get("caption")}
             try:
                 return getattr(self, name)(**args)
             except TypeError as e:
@@ -389,15 +391,23 @@ class RemoteAssistant(SupportAgent):
         threading.Thread(target=lambda: self._turn("clear", {}, quiet=True), daemon=True).start()
 
 
-def remote_assistant_class(spec: Any) -> type:
-    """A :class:`RemoteAssistant` subclass bound to ``spec`` (one per spec; the endpoint is looked up
-    when the Assistant is made)."""
+def remote_assistant_class(spec: Any, assistant_type: str = "copilot") -> type:
+    """A :class:`RemoteAssistant` subclass bound to ``spec`` (one per spec and type; the endpoint is
+    looked up when the Assistant is made). ``assistant_type`` is the study's (see
+    :mod:`hani2.assistant_types`): as an ``advisor`` the host is offered only the Advisor's
+    functions (chat, notifications, charts, questions) and the screen stays fixed."""
+    from hani2 import assistant_types
     from hani2.hosting.protocol import normalise_spec, short_label
+    from hani2.support_agent.capabilities import ADVISOR_CAPABILITIES
 
     spec = str(normalise_spec(spec)).strip()
-    k = _CLASSES.get(spec)
+    kind = assistant_types.normalise(assistant_type)
+    k = _CLASSES.get((spec, kind))
     if k is None:
         safe = "".join(ch if ch.isalnum() else "_" for ch in short_label(spec))[:40]
-        k = type(f"Remote_{safe}", (RemoteAssistant,), {"spec": spec, "__module__": __name__})
-        _CLASSES[spec] = k
+        attrs: dict[str, Any] = {"spec": spec, "__module__": __name__}
+        if kind == assistant_types.ADVISOR:
+            attrs.update(assistant_type=kind, capability_ceiling=ADVISOR_CAPABILITIES)
+        k = type(f"Remote_{safe}" + ("_advisor" if kind == assistant_types.ADVISOR else ""), (RemoteAssistant,), attrs)
+        _CLASSES[(spec, kind)] = k
     return k

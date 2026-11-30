@@ -248,4 +248,4 @@ def test_agent_uses_an_llm_tool(monkeypatch, scripted):
     llm = scripted(("use_tool", {"name": "Summary", "action": "ask"}), "done")
     s.user_chat("summarise the negotiation")
     assert _wait(lambda: summary.answer == "Both sides are far apart.")
-    assert "use_tool" in llm.calls[0]["tools"]
+    assert "- use_tool:" in s.support_agent.messages[0]["content"]  # in the function index

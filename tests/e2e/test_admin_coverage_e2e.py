@@ -33,6 +33,7 @@ def test_project_rows_and_the_whole_file_editor(new_page):
     p.get_by_text(name, exact=True).first.click()
     expect(p.get_by_text("Defaults for its studies")).to_be_visible()
     p.get_by_role("combobox", name="assistant_starts_on", exact=True).select_option("yes")
+    p.get_by_role("combobox", name="assistant_type", exact=True).select_option("advisor")
     p.get_by_role("combobox", name="questionnaires", exact=True).select_option("no")
     p.get_by_role("button", name="Add a briefing").click()
     p.get_by_label("Briefing 1").fill("Your manager will not approve more than 3200.")
@@ -52,6 +53,7 @@ def test_project_rows_and_the_whole_file_editor(new_page):
     d = _yaml(p, url)
     defaults = d.get("defaults", d)
     assert defaults["assistant_starts_on"] is True and defaults["questionnaires"] is False
+    assert defaults["assistant_type"] == "advisor"
     info = defaults["information"]
     assert info["briefing"] == [{"text": "Your manager will not approve more than 3200.", "to": "assistant"}]
     assert info["market_research"] == {"sides": "both"}

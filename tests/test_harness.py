@@ -345,7 +345,7 @@ def test_the_assistant_runs_a_turn_through_a_harness(hani2_home, fakes):
     try:
         s = make_session()
         a = s.support_agent
-        names = [t["function"]["name"] for t in a.dispatcher.schemas()]
+        names = [t["function"]["name"] for t in a.dispatcher.schemas()]  # what a turn sends
         a._run_turn("What is on the table?")
     finally:
         os.environ.pop("HANI2_MODELS", None)

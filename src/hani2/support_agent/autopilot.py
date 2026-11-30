@@ -145,7 +145,7 @@ def client_state(session: "NegotiationSession") -> dict[str, Any]:
     s = load_autopilot_settings()
     allowed = autopilot_allowed(s)
     driver = resolve_driver(session, s)
-    sa_ok = session.support_agent is not None
+    sa_ok = session.support_agent is not None and not getattr(session, "is_advisor", False)
     available = allowed and bool(driver) and (is_negotiator_driver(driver) or sa_ok)
     return {
         "allowed": allowed,
@@ -180,6 +180,8 @@ def set_autopilot(session: "NegotiationSession", active: bool, driver: str | Non
         drv = resolve_driver(session, s)
         if not drv:
             return {"ok": False, "error": "No autopilot driver is configured."}
+        if not is_negotiator_driver(drv) and getattr(session, "is_advisor", False):
+            return {"ok": False, "error": "An Advisor only talks; it does not negotiate for you."}
         if not is_negotiator_driver(drv) and session.support_agent is None:
             return {"ok": False, "error": "The Assistant is not available in this session."}
         if is_negotiator_driver(drv) and session.mechanism is not None:

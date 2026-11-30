@@ -74,7 +74,7 @@ def test_default_splits_nothing():
     assert any("utility" in h for h in snap["history"] if h.get("kind") == "offer")
     assert "Past Negotiations" not in available_names(s) and "Market Research" not in available_names(s)
     assert "Utility Plot" in available_names(s)
-    names = [f["function"]["name"] for f in s.support_agent.dispatcher.schemas()]
+    names = [f["function"]["name"] for f in s.support_agent.dispatcher.all_schemas()]
     assert "get_private_information" not in names
     assert "information" not in s.context()
     assert s.support_agent.read_tool("Preferences")["ok"]
@@ -106,7 +106,7 @@ def test_past_negotiations_are_shared_out():
     assert "has 3 more" in view
     # the Assistant sees its own, not the human's
     sa = s.support_agent
-    names = [f["function"]["name"] for f in sa.dispatcher.schemas()]
+    names = [f["function"]["name"] for f in sa.dispatcher.all_schemas()]
     assert {"get_private_information", "show_past_negotiation"} <= set(names)
     priv = sa.dispatcher.execute("get_private_information", {})
     assert priv["ok"]
@@ -290,7 +290,7 @@ def test_market_research_for_the_human_with_author_notes():
 
 def test_capability_off_hides_the_functions():
     s = session_with(SPLIT, assistant_settings={"capabilities": {"private_info": False}})
-    names = [f["function"]["name"] for f in s.support_agent.dispatcher.schemas()]
+    names = [f["function"]["name"] for f in s.support_agent.dispatcher.all_schemas()]
     assert "get_private_information" not in names
     assert not s.support_agent.private_information()["ok"]
 

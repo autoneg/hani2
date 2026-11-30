@@ -809,7 +809,7 @@ function Finished({ st }: { st: SessionState }) {
 export function ActionDock({ embedded = false, maxHeight = "max-h-[64vh]", launcher = false }: { embedded?: boolean; maxHeight?: string; launcher?: boolean }) {
   const st = useStore((s) => s.state);
   if (!st) return null;
-  const launch = launcher && st.layout.view !== "bare" && st.tools.length > 0;
+  const launch = launcher && st.layout.view !== "bare" && st.assistant_type !== "advisor" && st.tools.length > 0;
   let body: React.ReactNode;
   if (st.phase === "running" || st.phase === "starting") body = <Running st={st} launcher={launch} />;
   else if (st.phase === "ended") body = <ResultCard st={st} launcher={launch} />;

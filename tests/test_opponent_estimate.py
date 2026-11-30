@@ -147,7 +147,7 @@ def test_admin_plot_says_real_and_can_switch_between_estimate_and_real():
 def test_capability_and_bad_estimates():
     s = make_session(assistant_settings={"capabilities": {"opponent_model": False}})
     assert not s.support_agent.set_opponent_estimate(_flipped_spec(s))["ok"]
-    assert "set_opponent_estimate" not in {f["function"]["name"] for f in s.support_agent.dispatcher.schemas()}
+    assert "set_opponent_estimate" not in {f["function"]["name"] for f in s.support_agent.dispatcher.all_schemas()}
     s = make_session()
     d = s.support_agent.dispatcher
     assert not d.execute("set_opponent_estimate", {"weights": {"No such issue": 1}})["ok"]

@@ -70,6 +70,7 @@ More: [Study management](study-management.md#study-types).
 | [Practice round](#setting-practice) | `practice` | A first negotiation that does not count |
 | [Participant's role](#setting-role-rule) | `role_rule` | Which side of the scenario the participant takes |
 | [Preferred roles](#setting-human-roles) | `human_roles` | For the roles rule: the role names the participant should take, in order |
+| [Assistant type](#setting-assistant-type) | `assistant_type` | Copilot (the full Assistant) or Advisor (an Assistant that only talks, on a fixed screen) |
 | [Assistant starts on](#setting-assistant-starts-on) | `assistant_starts_on` | Whether a Prolific or online participant's Assistant starts switched on |
 | [Questionnaires](#setting-questionnaires) | `questionnaires` | No switches every questionnaire of the study off: pre, per-negotiation and post-session |
 | [Named form](#setting-questionnaires-named) | `pre_questionnaire, questionnaire, post_questionnaire (env.json)` | A bundled or named form that wins over every layer's file |
@@ -235,6 +236,14 @@ In Paired studies the host's side is chosen this way and the joiner takes the ot
 
 Used only with the `roles` rule: the first of these names that the scenario has is the
 participant's role (for example `Buyer`). Scenarios with none of them fall back to `auto`.
+
+### Assistant type {#setting-assistant-type}
+
+`assistant_type`: *Copilot (the full Assistant) or Advisor (an Assistant that only talks, on a fixed screen)*
+
+`copilot` (the default): the Assistant chats and, as far as its abilities are granted, acts in the negotiation, shapes the screen and uses tools; the participant has every view and tool the study offers. `advisor`: the Assistant only talks (messages with text, pictures and charts, questions, notifications); the screen is fixed (the history and the offer area on one side, Preferences, Scenario Info and My Results above the chat on the other) and no other tool is offered. A study runs only Assistants of its type: Advisor subclasses in an Advisor study, any other Assistant in a Copilot study; one of the other type fails with an error. The environment variable HANI2_ASSISTANT_TYPE (`hani2 --assistant-type`) wins over the study and the project.
+
+More: [Assistant types](assistant-types.md).
 
 ### Assistant starts on {#setting-assistant-starts-on}
 

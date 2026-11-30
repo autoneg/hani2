@@ -89,11 +89,14 @@ export async function describe(kind: Kind, layer: Layer, entries: string[]): Pro
 export const forgetDescriptions = () => described.clear();
 
 /** Items as the explorer lists them. */
+/** The two Assistant types (see hani2.assistant_types): an Assistant item's ``assistant_type``. */
+export const ASSISTANT_TYPE_LABEL: Record<string, string> = { copilot: "Copilot", advisor: "Advisor" };
+
 export function toItems(items: LibItem[], subtitle?: (i: LibItem) => string, badge?: (i: LibItem) => string | undefined): ExItem[] {
   return items.map((i) => ({
     id: i.name,
     title: i.title && i.title !== i.name ? `${i.name} — ${i.title}` : i.name,
-    subtitle: subtitle ? subtitle(i) : [SOURCE_LABEL[i.source] ?? i.source, i.groups.length ? `in ${i.groups.slice(0, 3).join(", ")}${i.groups.length > 3 ? "…" : ""}` : null, i.description].filter(Boolean).join(" · "),
+    subtitle: subtitle ? subtitle(i) : [i.assistant_type ? ASSISTANT_TYPE_LABEL[i.assistant_type] ?? i.assistant_type : null, SOURCE_LABEL[i.source] ?? i.source, i.groups.length ? `in ${i.groups.slice(0, 3).join(", ")}${i.groups.length > 3 ? "…" : ""}` : null, i.description].filter(Boolean).join(" · "),
     badge: badge ? badge(i) : i.source === "uploaded" || i.source === "linked" ? i.source : undefined,
     search: [i.spec, i.description, i.groups.join(" "), i.source].join(" "),
     raw: i,

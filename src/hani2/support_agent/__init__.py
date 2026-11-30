@@ -6,17 +6,20 @@ The package is also importable as :mod:`hani2.assistant` (the new name);
 Public API::
 
     from hani2.assistant import Assistant, ToolDispatcher, make_function_schema
+    from hani2.assistant import Advisor   # an Assistant that only talks (see hani2.assistant_types)
     from hani2.assistant import Capability, Autonomy
     # old names, the same objects
     from hani2.support_agent import SupportAgent
 """
 
 from hani2.support_agent.capabilities import Autonomy, Capability, CapabilityState
-from hani2.support_agent.runtime import Assistant, SupportAgent, resolve_agent_class
+from hani2.support_agent.runtime import Advisor, Assistant, Copilot, SupportAgent, resolve_agent_class
 from hani2.support_agent.tools import ToolDispatcher, make_function_schema
 
 __all__ = [
     "Assistant",
+    "Advisor",
+    "Copilot",
     "SupportAgent",
     "ToolDispatcher",
     "make_function_schema",

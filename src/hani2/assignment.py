@@ -728,7 +728,7 @@ def assistant_pool(session: "NegotiationSession", settings: dict, plan: dict | N
         if items:
             levels.append(("study", items, _group_of(items)))
     if not levels:
-        spec = groups.default_assistant_spec(settings)
+        spec = groups.default_assistant_spec(settings, getattr(session, "assistant_type", None))
         return AssistantChoice(spec=None, source="settings", pool=[spec])
     source, items, group = levels[0]
     problems: list[str] = []

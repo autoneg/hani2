@@ -1,4 +1,10 @@
-# Build an Assistant
+# Build a Copilot
+
+A **Copilot** is the full Assistant: besides chatting, it can act in the negotiation, shape the
+participant's screen and use tools, as far as the study grants. A study that runs an
+**Advisor** instead (an Assistant that only talks, on a fixed screen) has its own, much shorter
+tutorial: [Build an Advisor](advisor.md). See [Assistant types](../guide/assistant-types.md) for the
+difference. Every level here runs in a Copilot study, the default.
 
 This tutorial builds a negotiation Assistant in thirteen small steps. You start with an agent that echoes what the participant types and finish with one that rebuilds the interface the way the participant asks. Most levels need no language model at all; levels 3, 4, 5 and 7 use one.
 
@@ -16,6 +22,7 @@ This tutorial builds a negotiation Assistant in thirteen small steps. You start 
 | 9 | Layout changes and a custom interactive panel | no |
 | 10 | An agent that brings its own tool and uses yours | no |
 | 11 | An agent that gives the participant the interface they ask for | no |
+| 12 | An agent that answers the interface's AI features its own way | no |
 
 Every level is a real file in `examples/support_agent_tutorial` in the source repository, and every one is covered by the test suite. The screenshots come from running each level against the default model; your scenario, numbers and the model's words will differ. The [Assistant guide](../guide/assistant.md) is the reference for everything used here.
 
@@ -142,7 +149,7 @@ For a hosted model, set `provider`, `model` and `api_key_env` (the name of the e
 
 ![The level 3 coach answering in its own persona](../assets/screens/tutorial-level3.png)
 
-Each chat message reaches the model with the current negotiation state attached as JSON, so the prompt does not have to ask for it. The model can also call every function the admin granted: fill the offer, highlight a button, show a panel and so on.
+Each chat message reaches the model with the current negotiation state attached as JSON, so the prompt does not have to ask for it. The model can also call every function the admin granted: fill the offer, highlight a button, show a panel and so on. It is not sent all of them in full with every request: it gets a few core functions (the state, a message, a question), the functions your own code adds, and a one-line index of the rest in its system prompt. It reads one with `describe_function` and runs it with `call_function` when it needs it (see [The function index](../guide/assistant.md#the-function-index)). Set `"function_schemas": "all"` to send every function in full instead.
 
 **Try this:** ask "Fill in a counter-offer for me". The coach calls `set_offer` and the fields change. Then set `"autonomy": "suggest"` and ask it to accept: instead of accepting, it highlights the Accept button. Set `"capabilities": {"accept": false}` and the model no longer sees the accept function at all.
 

@@ -14,7 +14,7 @@ def _write(path, data):
 
 
 def _names(s):
-    return {f["function"]["name"] for f in s.support_agent.dispatcher.schemas()}
+    return {f["function"]["name"] for f in s.support_agent.dispatcher.all_schemas()}
 
 
 # --------------------------------------------------------------------------- #
@@ -27,7 +27,7 @@ def test_assistant_switches_between_simple_full_and_bare():
         assert d.execute("set_layout", {"view": view})["ok"]
         assert s.layout["view"] == view and s.snapshot()["layout"]["view"] == view
     assert not d.execute("set_layout", {"view": "sideways"})["ok"]
-    assert "bare" in json.dumps(next(f for f in d.schemas() if f["function"]["name"] == "set_layout"))
+    assert "bare" in json.dumps(next(f for f in d.all_schemas() if f["function"]["name"] == "set_layout"))
 
 
 def test_bare_view_from_the_url_and_tools_note():

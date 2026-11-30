@@ -387,10 +387,15 @@ def build_tools(session: "NegotiationSession", timing: str) -> list[tuple[ToolSp
     left out, as it always was)."""
     from hani2.tools.failure import FailedTool, isolate_builtin, make_failure
 
+    from hani2.assistant_types import ADVISOR_TOOLS
+
+    advisor = {n.lower() for n in ADVISOR_TOOLS} if getattr(session, "is_advisor", False) else None
     out = []
     for spec in tool_specs():
         if spec.timing != timing:
             continue
+        if advisor is not None and spec.name.lower() not in advisor:
+            continue  # an Advisor's screen has only the scenario information (hani2.assistant_types)
         if spec.admin_only and not session.is_admin:
             continue
         if not spec.guest and getattr(session, "anonymous_guest", session.mode == "guest"):
@@ -414,6 +419,8 @@ def addable_tool_specs(session: "NegotiationSession") -> list[ToolSpec]:
     guest rules and ``tools.disabled`` still apply)."""
     from hani2 import projects
 
+    if getattr(session, "is_advisor", False):
+        return []  # an Advisor adds no tools
     present = {t.name.lower() for t in session.tools}
     out = []
     with projects.use_study(getattr(session, "study_ref", None)):  # the session's study decides what is offered

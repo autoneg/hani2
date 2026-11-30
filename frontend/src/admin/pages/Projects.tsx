@@ -286,6 +286,9 @@ function DefaultsGroup({ title, value, onChange, meta, inherit, footer, ed, effe
       <Row label="Time limit (s)" hint="Per negotiation, outside Prolific studies">{num("time_limit", 30)}</Row>
       <Row label="Rounds" hint="n_steps">{num("n_steps", 10)}</Row>
       <Row label="Expected minutes" hint="minutes, shown in texts as {{minutes}}">{num("minutes", 5)}</Row>
+      <Row id="assistant-type" label="Assistant type" help="assistant_type" overridden={!!v.assistant_type} onReset={() => put("assistant_type", null)} hint="assistant_type: Copilot, the full Assistant (it can act in the negotiation, shape the screen and use tools), or Advisor, an Assistant that only talks, on a fixed screen with the scenario information beside its chat. A study runs only Assistants of its type. HANI2_ASSISTANT_TYPE wins when set">
+        <Select label="assistant_type" value={v.assistant_type ?? ""} onChange={(x) => put("assistant_type", x || null)} options={[{ value: "", label: inh.assistant_type ? `${inherit} (${inh.assistant_type === "advisor" ? "Advisor" : "Copilot"})` : `${inherit} (Copilot)` }, { value: "copilot", label: "Copilot: the full Assistant" }, { value: "advisor", label: "Advisor: only talks" }]} />
+      </Row>
       <Row label="Assistant starts on" help="assistant_starts_on" hint="assistant_starts_on: Prolific and online participants start with their Assistant switched on (No: off until they switch it on). PROLIFIC_ASSISTANT_ON wins when set">{tri("assistant_starts_on")}</Row>
       <Row label="Questionnaires" help="questionnaires" hint="questionnaires: No switches every questionnaire of the study off (pre, per-negotiation and post-session), whatever the forms say">{tri("questionnaires")}</Row>
       <Row label="Questionnaires ask about" help="questionnaire_agent" hint="questionnaire_agent: the party that {{agent}} names in questionnaires tagged for both the Assistant and the opponent">

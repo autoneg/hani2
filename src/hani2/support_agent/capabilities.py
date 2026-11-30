@@ -15,13 +15,15 @@ from __future__ import annotations
 
 from enum import Enum
 
-__all__ = ["Capability", "Autonomy", "CapabilityState", "CAPABILITY_INFO", "ADMIN_ONLY_CAPABILITIES"]
+__all__ = ["Capability", "Autonomy", "CapabilityState", "CAPABILITY_INFO", "ADMIN_ONLY_CAPABILITIES",
+           "ADVISOR_CAPABILITIES"]
 
 
 class Capability(str, Enum):
     """Individually grantable abilities. ``value`` matches the settings keys."""
 
     CHAT = "chat"
+    CHAT_MEDIA = "chat_media"
     TOAST = "toast"
     PIN = "pin"
     TOOL_ENABLE = "tool_enable"
@@ -53,6 +55,7 @@ class Capability(str, Enum):
 #: Human-readable labels / descriptions (used by the settings screens).
 CAPABILITY_INFO: dict[str, tuple[str, str]] = {
     "chat": ("Chat", "Talk with you in the assistant panel and ask you questions"),
+    "chat_media": ("Pictures and charts", "Show pictures and charts in its chat messages"),
     "toast": ("Notifications", "Pop up short notifications (you can read them all later in the notifications list)"),
     "pin": ("Pinned messages", "Pin messages above or below the negotiation; the screen makes room for them"),
     "tool_enable": ("Enable tools", "Switch analysis tools on or off"),
@@ -96,6 +99,13 @@ CAPABILITY_INFO: dict[str, tuple[str, str]] = {
 #: experimental condition must not be self-selected or unblinded)
 ADMIN_ONLY_CAPABILITIES: frozenset[str] = frozenset({"opponent_utility", "model_choice", "own_models"})
 
+#: everything an Advisor may do (see :mod:`hani2.assistant_types`): talk in the chat (text,
+#: questions, pictures and charts) and pop up notifications, read what it alone knows, and the
+#: admin-only abilities that do not touch the interface (the oracle, its language models). Nothing
+#: that fills, sends, highlights, rearranges or restyles the participant's screen.
+ADVISOR_CAPABILITIES: frozenset[str] = frozenset({
+    "chat", "chat_media", "toast", "private_info", "opponent_utility", "model_choice", "own_models"})
+
 
 class Autonomy(str, Enum):
     """How far the agent may act on negotiation decisions.
@@ -136,7 +146,11 @@ class CapabilityState:
         admin_autonomy: Autonomy | str,
         user_capabilities: dict[str, bool] | None = None,
         user_autonomy: Autonomy | str | None = None,
+        ceiling: frozenset[str] | set[str] | None = None,
     ):
+        #: the most the Assistant's type allows (``None``: everything); a capability outside it is never
+        #: effective, whatever the admin grants (an Advisor: :data:`ADVISOR_CAPABILITIES`)
+        self.ceiling = frozenset(ceiling) if ceiling is not None else None
         self.admin_capabilities = dict(admin_capabilities)
         self.admin_autonomy = Autonomy.coerce(admin_autonomy, Autonomy.SUGGEST)
         self.user_capabilities = dict(user_capabilities) if user_capabilities is not None else dict(admin_capabilities)
@@ -145,6 +159,8 @@ class CapabilityState:
     def has(self, capability: Capability | str) -> bool:
         """Effective = granted by the admin AND not switched off by the user."""
         key = capability.value if isinstance(capability, Capability) else capability
+        if self.ceiling is not None and key not in self.ceiling:
+            return False
         if key in ADMIN_ONLY_CAPABILITIES:
             return bool(self.admin_capabilities.get(key, False))
         return bool(self.admin_capabilities.get(key, False)) and bool(self.user_capabilities.get(key, True))

@@ -264,3 +264,14 @@ def user_page(new_page):
     p.username = name
     p.goto("/app")
     return p
+
+
+@pytest.fixture(scope="session")
+def advisor_server(tmp_path_factory):
+    """An Advisor study (assistant_type: advisor): the level 5 chart Advisor, no model needed. The
+    Advisor class alone switches the server to the advisor type."""
+    home = tmp_path_factory.mktemp("e2e_advisor_home")
+    charts = Path(__file__).resolve().parents[2] / "examples" / "advisor_tutorial" / "advisor5_charts.py"
+    url, proc, log = _start(home, ["--opponents", "BoulwareTBNegotiator", "--assistant", f"{charts}:ChartAdvisor"])
+    yield url
+    _stop(proc, log)

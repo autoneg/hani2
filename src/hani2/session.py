@@ -119,6 +119,9 @@ DEFAULT_INTERFACE: dict[str, Any] = {
     "vary_appearance": {"assistant": False, "opponent": False},
 }
 
+#: What nobody adjusts in an Advisor study: the screen is fixed and the Advisor only talks
+ADVISOR_FIXED_SETTINGS = frozenset({"layout_view", "assistant_autonomy", "assistant_abilities"})
+
 #: The sides the tools can take in the simple view (env.json → interface.simple_tools_side).
 TOOLS_SIDES = ("right", "left")
 
@@ -359,6 +362,9 @@ class NegotiationSession:
         self.is_admin = is_admin
         self.admin_mode = admin_mode or is_admin
         self.query = dict(query or {})
+        #: copilot (the full Assistant) or advisor (an Assistant that only talks, on a fixed screen); see
+        #: hani2.assistant_types. An admin may try the other with ?assistant_type= in the URL.
+        self.assistant_type: str = self._resolve_assistant_type()
         self.hub = hub
         self.lock = _SessionLock()
         self._hung_lock = threading.Lock()
@@ -377,6 +383,10 @@ class NegotiationSession:
         self._apply_study_defaults()
         if os.environ.get("HANI2_SCENARIO_SET"):
             self.admin_prefs["scenario_set"] = os.environ["HANI2_SCENARIO_SET"]
+        if self.is_advisor:
+            # an Advisor's screen is fixed: the participant does not hide, switch or move its tools
+            self.admin_prefs["allow_tool_switch"] = False
+            self.admin_prefs["allow_moving_tools"] = False
         if self.is_admin:
             self.admin_prefs["time_limit"] = None
             self.admin_prefs["show_opponent_type"] = True
@@ -458,9 +468,10 @@ class NegotiationSession:
             "results": [],
             "user_agent": user_agent,
             "view_mode": self.layout["view"],
-            "view_source": "query" if self.query.get("view") in LAYOUT_VIEWS else (
+            "view_source": "study" if self.is_advisor else "query" if self.query.get("view") in LAYOUT_VIEWS else (
                 "study" if self.interface_policy().get("view") not in (None, DEFAULT_INTERFACE["view"]) else "default"),
             "negotiation_running": False,
+            "assistant_type": self.assistant_type,
         }
         self.ss["actions"] = self._make_actions()
         #: records everything that happens (see :mod:`hani2.recording`)
@@ -687,8 +698,26 @@ class NegotiationSession:
             pol["prefs"] = {}
         return pol
 
+    def _resolve_assistant_type(self) -> str:
+        from hani2 import assistant_types
+
+        q = str(self.query.get("assistant_type") or "").strip()
+        if q and self.is_admin and assistant_types.valid(q):
+            return assistant_types.normalise(q)
+        return assistant_types.study_assistant_type(self.study_ref)
+
+    @property
+    def is_advisor(self) -> bool:
+        """Whether this session runs Advisors: an Assistant that only talks, on a fixed screen."""
+        return self.__dict__.get("assistant_type") == "advisor"
+
     def _start_view(self) -> str:
-        """The view a session opens in: ``?view=`` in the URL, else env.json → interface.view."""
+        """The view a session opens in: ``?view=`` in the URL, else env.json → interface.view (an
+        Advisor study: always its fixed ``advisor`` view)."""
+        if self.is_advisor:
+            from hani2.assistant_types import ADVISOR_VIEW
+
+            return ADVISOR_VIEW
         for v in (self.query.get("view"), self.interface_policy().get("view")):
             if v in LAYOUT_VIEWS:
                 return str(v)
@@ -700,11 +729,16 @@ class NegotiationSession:
         return side if side in TOOLS_SIDES else "right"
 
     def view_locked(self) -> bool:
-        """Whether the study fixes the view (env.json → interface.view_locked); admins are never locked."""
+        """Whether the study fixes the view (env.json → interface.view_locked; admins are never locked
+        there). An Advisor study fixes it for everyone."""
+        if self.is_advisor:
+            return True
         return not self.is_admin and bool(self.interface_policy().get("view_locked"))
 
     def may_adjust(self, key: str, policy: dict | None = None) -> bool:
         """Whether the participant may change ``key`` (a PARTICIPANT_SETTINGS key). Admins may change everything."""
+        if self.is_advisor and key in ADVISOR_FIXED_SETTINGS:
+            return False  # the Advisor's screen and abilities are fixed (admins included)
         if self.is_admin:
             return True
         pol = policy or self.interface_policy()
@@ -723,7 +757,11 @@ class NegotiationSession:
         bring it back, and ``place`` where the open conversation goes: ``beside`` the page (a dock
         or a slide-over) or over the ``tools`` area, in the open tool's place (closing it brings
         the tool back; where no tool area is on screen it opens beside the page). The Assistant can
-        fix the style, the place and the two permissions (:meth:`set_assistant_presentation`)."""
+        fix the style, the place and the two permissions (:meth:`set_assistant_presentation`).
+        An Advisor is always a panel, always on screen beside the scenario information."""
+        if self.is_advisor:
+            return {"style": "panel", "chosen": "panel", "choice": False, "place": "beside", "movable": False,
+                    "persona_hidden": False, "may_hide": False, "may_show": False}
         sa = getattr(self, "support_agent", None)
         try:
             from hani2.support_agent.settings import load_assistant_settings
@@ -4475,6 +4513,8 @@ class NegotiationSession:
                 if k in allowed and v is not None:
                     if k == "view" and v not in LAYOUT_VIEWS:
                         return {"ok": False, "error": "view must be full, simple, focus or bare"}
+                    if k == "view" and v != self.layout.get("view") and self.is_advisor:
+                        return {"ok": False, "error": "an Advisor's screen is fixed; the view cannot be changed"}
                     if k == "view" and v != self.layout.get("view") and self.view_locked():
                         return {"ok": False, "error": "the study fixes the view; it cannot be changed"}
                     if k == "sizes":
@@ -4752,6 +4792,7 @@ class NegotiationSession:
                 "notifications": [dict(n) for n in self.notifications[-100:]],
                 "interface": self._interface_state(),
                 "chat": list(self.chat),
+                "assistant_type": self.assistant_type,
                 "pending_question": self.pending_question,
                 "support": sa.client_state() if sa is not None else None,
                 "autopilot": self._autopilot_state(),
@@ -4841,6 +4882,8 @@ class NegotiationSession:
     def tool_maximize_mode(self) -> str:
         """How an enlarged tool opens: ``window`` (a large dialog), ``fullscreen``
         or ``off`` (no enlarge button); env.json → ``tools.maximize``."""
+        if self.is_advisor:
+            return "off"  # an Advisor's screen is fixed
         mode = str(get_env("tools.maximize", "window") or "window").lower()
         return mode if mode in ("window", "fullscreen", "off") else "window"
 

@@ -20,14 +20,14 @@ def test_oracle_off_by_default(hani2_home):
     sa = s.support_agent
     assert not sa.capabilities.has(Capability.OPPONENT_UTILITY)
     assert "get_opponent_utility" not in [f["function"]["name"] if "function" in f else f.get("name")
-                                          for f in sa.dispatcher.schemas()]
+                                          for f in sa.dispatcher.all_schemas()]
     assert "opponent" not in sa.context()
     assert sa.opponent_view()["ok"] is False
     assert s.ablation_condition()["oracle"] is False
 
 
 def _names(sa):
-    return [f["function"]["name"] if "function" in f else f.get("name") for f in sa.dispatcher.schemas()]
+    return [f["function"]["name"] if "function" in f else f.get("name") for f in sa.dispatcher.all_schemas()]
 
 
 def test_oracle_gives_the_opponent_utility(hani2_home):

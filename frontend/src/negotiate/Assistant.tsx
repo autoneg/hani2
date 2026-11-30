@@ -86,7 +86,7 @@ function Controls({ st }: { st: SessionState }) {
         <div className="inline-flex rounded-lg bg-sunken p-0.5">
           {[
             ["toast", "Notifications"],
-            ["board", "Status board"],
+            ...(st.assistant_type === "advisor" ? [] : [["board", "Status board"]]),
             ["chat", "Chat"],
           ].map(([v, l]) => (
             <button key={v} aria-pressed={sup.proactive_delivery === v} onClick={() => send({ type: "support", op: "delivery", value: v })} className={`rounded-md px-2.5 py-1 text-xs font-medium ${sup.proactive_delivery === v ? "bg-surface shadow-lift" : "text-muted"}`}>
@@ -103,7 +103,19 @@ function Controls({ st }: { st: SessionState }) {
   );
 }
 
-export function Assistant({ fill = false }: { fill?: boolean } = {}) {
+/** The pictures, charts and tables of a chat message (display only). */
+function Attachments({ components }: { components: any[] }) {
+  const rv = useStore((s) => s.state?.reserved_value);
+  return (
+    <div className="mt-2 flex min-w-0 flex-col gap-2" data-chat-media>
+      <Renderer components={components} ctx={{ reserved: rv, onInput: () => {}, onAction: () => {} }} />
+    </div>
+  );
+}
+
+/** The Assistant's conversation. ``pinned``: always on screen (an Advisor's chat below the
+ *  scenario information), with no close button. */
+export function Assistant({ fill = false, pinned = false }: { fill?: boolean; pinned?: boolean } = {}) {
   const st = useStore((s) => s.state);
   const open = useStore((s) => s.assistantOpen);
   const setOpen = useStore((s) => s.setAssistantOpen);
@@ -116,7 +128,7 @@ export function Assistant({ fill = false }: { fill?: boolean } = {}) {
     if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
   }, [n, open, st?.support?.busy]);
   const asking = !!st?.pending_question;
-  if (!st?.support || !open) return null;
+  if (!st?.support || (!open && !pinned)) return null;
   const sup = st.support;
   const submit = () => {
     const t = text.trim();
@@ -148,22 +160,25 @@ export function Assistant({ fill = false }: { fill?: boolean } = {}) {
         <button className="btn-ghost px-1.5" aria-label="Assistant settings" onClick={() => setSettings(true)}>
           <SlidersHorizontal size={16} />
         </button>
-        <button className="btn-ghost px-1.5" aria-label="Close assistant" onClick={() => setOpen(false)}>
+        {!pinned && <button className="btn-ghost px-1.5" aria-label="Close assistant" onClick={() => setOpen(false)}>
           <X size={16} />
-        </button>
+        </button>}
       </div>
       <div ref={ref} className="scroll-thin flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-3">
         {st.chat.length === 0 && (
           <div className="mt-6 text-center text-sm text-muted">
-            Ask about your opponent's offer, what to propose next, or what a tool shows.
+            {st.assistant_type === "advisor"
+              ? "Ask about your opponent's offer, what to propose next, or anything about the negotiation."
+              : "Ask about your opponent's offer, what to propose next, or what a tool shows."}
           </div>
         )}
         {st.chat.map((m) => {
           const mine = m.user === "You";
           return (
             <div key={m.id} className={`enter flex ${mine ? "justify-end" : ""}`}>
-              <div className={`max-w-[88%] rounded-xl px-3 py-2 ${mine ? "rounded-br-sm bg-you text-white" : "rounded-bl-sm bg-sunken"} ${m.kind === "question" ? "border border-assistant/30 bg-assistant/5" : ""}`}>
-                {mine ? <div className="whitespace-pre-wrap text-sm">{m.text}</div> : <Markdown text={m.text} size="sm" />}
+              <div className={`${m.components?.length ? "w-[94%]" : "max-w-[88%]"} min-w-0 rounded-xl px-3 py-2 ${mine ? "rounded-br-sm bg-you text-white" : "rounded-bl-sm bg-sunken"} ${m.kind === "question" ? "border border-assistant/30 bg-assistant/5" : ""}`}>
+                {mine ? <div className="whitespace-pre-wrap text-sm">{m.text}</div> : m.text ? <Markdown text={m.text} size="sm" /> : null}
+                {!mine && (m.components?.length ?? 0) > 0 && <Attachments components={m.components!} />}
                 {m.kind === "question" && st.pending_question?.id === m.question_id && (m.options?.length ?? 0) > 0 && (
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {m.options!.map((o) => (

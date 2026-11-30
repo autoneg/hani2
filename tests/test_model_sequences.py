@@ -196,7 +196,7 @@ def test_model_choice_off_by_default(hani2_home, calls):
     s = make_session()
     sa = s.support_agent
     assert not sa.capabilities.has("model_choice") and not sa.capabilities.has("own_models")
-    names = [f["function"]["name"] for f in sa.dispatcher.schemas()]
+    names = [f["function"]["name"] for f in sa.dispatcher.all_schemas()]
     assert not {"list_model_sequences", "use_model_sequence", "define_model_sequence"} & set(names)
     assert not sa.use_model_sequence("tiny")["ok"]
     sa.model_sequence = "tiny"  # switched at run time: ignored without the capability
@@ -205,7 +205,7 @@ def test_model_choice_off_by_default(hani2_home, calls):
         sa.ask_llm("x", sequence="tiny")
 
     s = make_session(assistant_settings={"capabilities": {"model_choice": True}})
-    names = [f["function"]["name"] for f in s.support_agent.dispatcher.schemas()]
+    names = [f["function"]["name"] for f in s.support_agent.dispatcher.all_schemas()]
     assert {"list_model_sequences", "use_model_sequence"} <= set(names)
     assert "define_model_sequence" not in names
     assert s.support_agent.dispatcher.execute("use_model_sequence", {"name": "tiny"})["ok"]
@@ -232,7 +232,7 @@ def test_class_model_sequence_works_without_model_choice(hani2_home, calls, monk
     assert not sa.use_model_sequence("offline")["ok"] and sa.model_sequence == "tiny"
     with pytest.raises(PermissionError):
         sa.ask_llm("x", sequence="offline")
-    assert "use_model_sequence" not in [f["function"]["name"] for f in sa.dispatcher.schemas()]
+    assert "use_model_sequence" not in [f["function"]["name"] for f in sa.dispatcher.all_schemas()]
 
 
 def test_own_models_off_by_default_and_secret_when_on(hani2_home, calls):
@@ -243,11 +243,11 @@ def test_own_models_off_by_default_and_secret_when_on(hani2_home, calls):
     assert {"own_models", "model_choice"} <= ADMIN_ONLY_CAPABILITIES
     s = make_session()
     assert not s.support_agent.define_model_sequence("mine", ["ollama:x"])["ok"]
-    assert "define_model_sequence" not in [f["function"]["name"] for f in s.support_agent.dispatcher.schemas()]
+    assert "define_model_sequence" not in [f["function"]["name"] for f in s.support_agent.dispatcher.all_schemas()]
 
     s = make_session(assistant_settings={"capabilities": {"own_models": True}})
     sa = s.support_agent
-    assert "define_model_sequence" in [f["function"]["name"] for f in sa.dispatcher.schemas()]
+    assert "define_model_sequence" in [f["function"]["name"] for f in sa.dispatcher.all_schemas()]
     assert not sa.define_model_sequence("small", ["ollama:x"])["ok"]  # the study's names are taken
     r = sa.define_model_sequence("mine", [{"provider": "openai", "model": "gpt-own", "api_key": SECRET,
                                            "api_base": "https://my.server/v1", "params": {"effort": "low"}}],

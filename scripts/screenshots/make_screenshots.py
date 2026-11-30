@@ -10,6 +10,7 @@ Run it from the repository root after ``uv pip install -e ".[e2e]"`` and
     .venv/bin/python scripts/screenshots/make_screenshots.py tools      # only the tool screenshots
     .venv/bin/python scripts/screenshots/make_screenshots.py popup      # a tool in a popup (simple view)
     .venv/bin/python scripts/screenshots/make_screenshots.py tutorial --level 3
+    .venv/bin/python scripts/screenshots/make_screenshots.py advisor     # the Advisor tutorial
     .venv/bin/python scripts/screenshots/make_screenshots.py app han hi   # the page, the walkthroughs
 
 Groups: ``tools`` (every tool), ``popup``, ``character``, ``app`` (login, the negotiation page in
@@ -570,6 +571,54 @@ def take_level(browser, level: int) -> None:
         ctx.close()
 
 
+ADVISOR_TUTORIAL = ROOT / "examples" / "advisor_tutorial"
+ADVISOR_LEVELS: dict[int, dict] = {
+    1: {"agent": "advisor1_echo:EchoAdvisor"},
+    2: {"agent": "advisor2_rules:RulesAdvisor"},
+    3: {"agent": "advisor3_llm:CoachAdvisor", "llm": True},
+    4: {"agent": "advisor4_speak_up:SpeakUpAdvisor"},
+    5: {"agent": "advisor5_charts:ChartAdvisor"},
+}
+
+
+def take_advisor_level(browser, level: int) -> None:
+    """The Advisor tutorial (docs/tutorials/advisor.md): an Advisor study, the fixed screen."""
+    spec = ADVISOR_LEVELS[level]
+    with server(["--assistant-type", "advisor"], assistant={"advisor_class": spec["agent"]},
+                extra_env={"PYTHONPATH": str(ADVISOR_TUTORIAL)}) as url:
+        ctx, page = new_page(browser, url)
+        page.goto("/play")
+        if level == 4:
+            start(page)
+            expect(page.get_by_text("How hard do you want to push?").first).to_be_visible(timeout=30000)
+            settle(page)
+            save(page, "advisor-level4-question")
+            page.get_by_role("button", name="Gently", exact=True).click()
+            expect(page.get_by_text("I will tell you").first).to_be_visible()
+            toast = page.locator(TOASTS).get_by_text("consider accepting")
+            for _ in range(10):  # until the opponent's offer is good enough for the nudge
+                if toast.count():
+                    break
+                play(page, 1)
+                page.wait_for_timeout(800)
+            toast.first.wait_for(timeout=15000)
+            settle(page, 400)
+            save(page, "advisor-level4")
+        else:
+            start(page)
+            my_turn(page)
+            if level >= 2:
+                play(page, 2 if level == 5 else 1)
+            question = {1: "hi", 2: "What do you think of their offer?", 3: "Should I accept?",
+                        5: "How are their offers moving?"}[level]
+            chat(page, question, "You said: hi" if level == 1 else None)
+            if level == 5:
+                page.locator("[data-chat-media] .js-plotly-plot, [data-chat-media] svg").first.wait_for(timeout=30000)
+            settle(page, 1500)
+            save(page, f"advisor-level{level}")
+        ctx.close()
+
+
 def take_popup(browser) -> None:
     """The simple view: the Utility Bar opened from the offer area in a popup, a part of the bar
     dragged out and a deal picked into the counter-offer."""
@@ -955,7 +1004,7 @@ def save_tall(page, locator, name: str, height: int | None = None) -> None:
     page.set_viewport_size({"width": VIEWPORT["width"], "height": 1000})
 
 
-GROUPS = ("tools", "popup", "character", "app", "han", "hi", "tutorial", "editor")
+GROUPS = ("tools", "popup", "character", "app", "han", "hi", "tutorial", "advisor", "editor")
 
 
 def main() -> None:
@@ -995,6 +1044,13 @@ def main() -> None:
                         continue
                     log(f"tutorial level {level}")
                     take_level(browser, level)
+            if "advisor" in a.what:
+                for level in a.level or sorted(ADVISOR_LEVELS):
+                    if ADVISOR_LEVELS[level].get("llm") and not use_llm:
+                        log(f"skipping Advisor level {level} (needs a model)")
+                        continue
+                    log(f"Advisor level {level}")
+                    take_advisor_level(browser, level)
         finally:
             browser.close()
 

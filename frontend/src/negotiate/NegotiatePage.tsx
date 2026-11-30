@@ -427,10 +427,88 @@ function Mobile() {
   );
 }
 
+/** The Advisor's fixed screen (assistant_type: advisor). Wide screens: the history with the offer
+ *  area under it on the left; on the right the scenario information (Preferences, Scenario Info,
+ *  My Results) above the Advisor's chat, which is always open. Narrow screens: three tabs. Nothing
+ *  can be rearranged; the dividers only resize. */
+function AdvisorScreen({ columns }: { columns: boolean }) {
+  const st = useStore((s) => s.state)!;
+  const rowRef = useRef<HTMLDivElement>(null);
+  const colRef = useRef<HTMLDivElement>(null);
+  const [side, setSide, commitSide] = useLayoutSize("advisor_side");
+  const [info, setInfo, commitInfo] = useLayoutSize("advisor_info");
+  const [tab, setTab] = useUiState<"negotiate" | "info" | "assistant">("advisor.tab", "negotiate");
+  const asking = !!st.pending_question;
+  const hasInfo = st.tools.some((t) => t.visible);
+  const hasChat = !!st.support;
+  useReveal(() => !columns && setTab("info"));
+  useEffect(() => {
+    if (asking && !columns) setTab("assistant"); // a question brings the chat to the front
+  }, [asking, columns]);
+  if (!columns) {
+    const sections: any[] = [
+      ["negotiate", Handshake, "Negotiate"],
+      ...(hasInfo ? [["info", LayoutGrid, "Scenario"]] : []),
+      ...(hasChat ? [["assistant", AssistantIcon, st.support!.name || "Advisor"]] : []),
+    ];
+    const current = sections.some(([k]) => k === tab) ? tab : "negotiate";
+    return (
+      <div className="flex min-h-0 flex-1 flex-col" data-advisor-screen="tabs">
+        <div className="flex min-h-0 flex-1">
+          {current === "negotiate" && <Center />}
+          {current === "info" && (
+            <div data-region="tools" className="flex min-w-0 flex-1">
+              <ToolPane panes={["upper", "lower", "side"]} className="min-w-0 flex-1 bg-surface" label="Scenario information" />
+            </div>
+          )}
+          {current === "assistant" && <Assistant fill pinned />}
+        </div>
+        {sections.length > 1 && (
+          <nav className={`grid shrink-0 border-t border-line bg-surface ${sections.length === 3 ? "grid-cols-3" : "grid-cols-2"}`} aria-label="Sections">
+            {sections.map(([k, I, l]: any) => (
+              <button key={k} aria-current={current === k} className={`flex flex-col items-center gap-0.5 py-2 text-[11px] ${current === k ? "text-you" : "text-muted"}`} onClick={() => setTab(k)}>
+                <I size={18} /> {l}
+              </button>
+            ))}
+          </nav>
+        )}
+      </div>
+    );
+  }
+  const w = Math.max(0.28, Math.min(0.55, side ?? 0.38));
+  const u = info ?? 0.45;
+  return (
+    <div ref={rowRef} className="flex min-h-0 flex-1" data-advisor-screen="columns">
+      <Center />
+      {(hasInfo || hasChat) && (
+        <>
+          <Splitter dir="col" after container={rowRef} value={side} fallback={() => w} onChange={setSide} onCommit={commitSide} min={0.28} max={0.55} label="Resize the side column" />
+          <div ref={colRef} className="flex min-h-0 flex-col bg-surface" style={{ width: `${w * 100}%`, minWidth: 320 }}>
+            {hasInfo && (
+              <div data-region="tools" className="flex min-h-0 flex-col" style={hasChat ? { flex: `${u} 1 0%` } : { flex: "1 1 0%" }}>
+                <ToolPane panes={["upper", "lower", "side"]} className="min-h-0 flex-1" label="Scenario information" />
+              </div>
+            )}
+            {hasInfo && hasChat && (
+              <Splitter dir="row" container={colRef} value={info} fallback={() => 0.45} onChange={setInfo} onCommit={commitInfo} min={0.15} max={0.8} label="Resize the scenario information and the chat" />
+            )}
+            {hasChat && (
+              <div className="flex min-h-0 flex-col border-t border-line" style={{ flex: hasInfo ? `${1 - u} 1 0%` : "1 1 0%" }}>
+                <Assistant fill pinned />
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 /** The negotiation screen itself (no networking): shared by the live page and the replay frame. */
 export function NegotiateBody({ device, landscape, live = true }: { device: Device; landscape: boolean; live?: boolean }) {
   const connected = useStore((s) => s.connected);
   const [settings, setSettings] = useUiState("settingsDrawer", false);
+  const advisor = useStore((s) => s.state?.assistant_type === "advisor");
   return (
     <div className="relative flex h-[100dvh] flex-col">
       <Header onSettings={() => setSettings(true)} device={device} />
@@ -440,7 +518,8 @@ export function NegotiateBody({ device, landscape, live = true }: { device: Devi
         </div>
       )}
       <PinnedMessages position="top" live={live} />
-      {device === "desktop" ? <Desktop /> : device === "tablet" ? <Tablet landscape={landscape} /> : <Mobile />}
+      {advisor ? <AdvisorScreen columns={device === "desktop" || (device === "tablet" && landscape)} />
+        : device === "desktop" ? <Desktop /> : device === "tablet" ? <Tablet landscape={landscape} /> : <Mobile />}
       <PinnedMessages position="bottom" live={live} />
       <StatusBoard />
       <Persona device={device} live={live} />

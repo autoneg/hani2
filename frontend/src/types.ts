@@ -60,6 +60,8 @@ export interface ChatMessage {
   time: number;
   options?: string[];
   question_id?: string;
+  /** pictures, charts and other display components under the text (see hani2.chat_media) */
+  components?: any[];
 }
 
 export interface Highlight {
@@ -182,7 +184,9 @@ export interface SessionState {
   settings: Record<string, Json>;
   highlights: Highlight[];
   annotations: Record<string, { text: string; kind: string }>;
-  layout: { view: "full" | "simple" | "focus" | "bare"; sizes?: Record<string, number>; collapsed?: string[]; locked?: boolean; tools_side?: "right" | "left" };
+  /** copilot: the full Assistant; advisor: an Assistant that only talks, on the fixed advisor screen */
+  assistant_type?: "copilot" | "advisor";
+  layout: { view: "full" | "simple" | "focus" | "bare" | "advisor"; sizes?: Record<string, number>; collapsed?: string[]; locked?: boolean; tools_side?: "right" | "left" };
   /** a style sheet the Assistant added to the page (see CustomStyle) */
   custom_css?: string | null;
   /** the session's overrides of the scenario's display keys */

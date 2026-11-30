@@ -1,6 +1,7 @@
 {
   "mode": "on",
   "agent_class": null,
+  "advisor_class": null,
   "provider": "ollama",
   "model": "qwen3:4b-instruct",
   "api_key_env": "OPENAI_API_KEY",
@@ -11,6 +12,7 @@
   "autonomy": "full",
   "capabilities": {
     "chat": true,
+    "chat_media": true,
     "toast": true,
     "pin": true,
     "tool_enable": true,
@@ -43,6 +45,8 @@
     "on_action_requested": false,
     "on_negotiation_ended": false
   },
+  "advisor_system_prompt": "",
+  "function_schemas": "index",
   "toolbox": [],
   "presentation": {
     "style": "panel",

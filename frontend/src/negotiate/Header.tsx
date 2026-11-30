@@ -246,7 +246,7 @@ export function Header({ onSettings, device = "desktop" }: { onSettings: () => v
             </button>
           </div>
         )}
-        {sup && assistantStyle(st, device) !== "persona" && (
+        {sup && assistantStyle(st, device) !== "persona" && st.assistant_type !== "advisor" && (
           <button
             className={`btn px-2.5 ${assistantOpen ? (ownLook ? "bg-assistant text-white" : "bg-ink text-surface") : `border ${ownLook ? "border-assistant/50 bg-assistant/[0.06]" : "border-line"} hover:bg-sunken`} relative`}
             onClick={() => setAssistant(!assistantOpen)}

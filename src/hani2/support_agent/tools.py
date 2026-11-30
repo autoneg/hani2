@@ -114,7 +114,12 @@ class ToolDispatcher:
             "use_model_sequence": (None, self._use_model_sequence, self._schema_use_model_sequence),
             "define_model_sequence": (Capability.OWN_MODELS, self._define_model_sequence,
                                       self._schema_define_model_sequence),
+            "send_chart": (Capability.CHAT_MEDIA, self._send_chart, self._schema_send_chart),
         }
+        self._builtin_names = frozenset(self._registry)
+        #: ``all`` (every granted function's schema with every request) or ``index`` (see
+        #: :attr:`hani2.assistant.Assistant.function_schemas`); set by the Assistant
+        self.function_mode = "all"
         self.register_extra_tools()
 
     def register_extra_tools(self) -> None:
@@ -148,6 +153,8 @@ class ToolDispatcher:
         names = []
         for name, (cap, _, _) in self._registry.items():
             if cap is None:
+                if name == "show_on_board" and self.caps.ceiling is not None:
+                    continue  # an Advisor's screen has no status board
                 # Read-only helpers: offer them whenever the relevant family is granted.
                 if name == "list_tools" and not (
                     self.caps.has(Capability.TOOL_ENABLE)
@@ -208,14 +215,112 @@ class ToolDispatcher:
         st = self._information()
         return bool(st is not None and st.assistant_past)
 
-    def schemas(self) -> list[dict]:
+    #: sent in full even in the ``index`` mode: what nearly every turn needs
+    CORE_FUNCTIONS = frozenset({"get_negotiation_state", "message_user", "ask_user"})
+    #: also sent in full when a turn must act (the autopilot's)
+    ACTION_FUNCTIONS = frozenset({"set_offer", "set_message_text", "submit_counter_offer", "accept_offer",
+                                  "end_negotiation"})
+    #: the two functions that reach the indexed ones
+    META_FUNCTIONS = ("describe_function", "call_function")
+
+    def _in_full(self, name: str, acting: bool = False) -> bool:
+        return (self.function_mode != "index" or name in self.CORE_FUNCTIONS or name not in self._builtin_names
+                or (acting and name in self.ACTION_FUNCTIONS))
+
+    def indexed_names(self, acting: bool = False) -> list[str]:
+        """The granted functions the model reaches through ``call_function`` (``index`` mode)."""
+        return [n for n in self._effective_names() if not self._in_full(n, acting)]
+
+    def schemas(self, acting: bool = False) -> list[dict]:
+        """The function schemas sent with a request: every granted function (``all``), or the core
+        functions, the Assistant's own functions and ``describe_function`` / ``call_function``
+        (``index``; with ``acting`` also the offer and action functions)."""
+        names = [n for n in self._effective_names() if self._in_full(n, acting)]
+        out = [self._registry[n][2]() for n in names]
+        if self.function_mode == "index" and self.indexed_names(acting):
+            out += [self._schema_describe_function(), self._schema_call_function()]
+        return out
+
+    def all_schemas(self) -> list[dict]:
+        """Every granted function's full schema (whatever the mode)."""
         return [self._registry[n][2]() for n in self._effective_names()]
 
+    def _granted_names(self) -> list[str]:
+        """The functions the admin grants (whatever the participant switched off now): the index lists
+        these, so a capability switched back on later is in it; a call to one switched off is refused."""
+        caps = self.caps
+        saved = caps.user_capabilities
+        caps.user_capabilities = {}
+        try:
+            return self._effective_names()
+        finally:
+            caps.user_capabilities = saved
+
+    def index_text(self) -> str:
+        """The one-line-per-function index put in the system prompt in the ``index`` mode ("" otherwise)."""
+        names = [n for n in self._granted_names() if not self._in_full(n)]
+        if self.function_mode != "index" or not names:
+            return ""
+        lines = []
+        for n in names:
+            desc = str((self._registry[n][2]().get("function") or {}).get("description") or "").strip()
+            first = desc.split(". ")[0].rstrip(".")
+            lines.append(f"- {n}: {first[:160]}")
+        return ("## More functions\nBesides the functions you are given directly, you can use these. Call "
+                "describe_function(name) to see what one takes, then call_function(name, arguments) to run it. "
+                "Some may not be allowed when you call them; the result then says so.\n" + "\n".join(lines))
+
+    def called_name(self, name: str, args: Any) -> str:
+        """The function a call really ran: the inner one of a ``call_function``."""
+        if name == "call_function" and isinstance(args, dict):
+            return str(args.get("name") or name).strip()
+        return name
+
+    def _describe_function(self, args: dict) -> dict:
+        name = str(args.get("name") or "").strip()
+        if name not in self._registry:
+            return {"ok": False, "error": f"unknown function '{name}'", "functions": self.indexed_names()}
+        if name not in self._effective_names():
+            cap = self._registry[name][0]
+            return {"ok": False, "error": f"'{name}' is not allowed now"
+                    + (f" (capability '{cap.value}' is not enabled)" if cap is not None else "")}
+        return {"ok": True, **(self._registry[name][2]().get("function") or {})}
+
+    def _schema_describe_function(self) -> dict:
+        return _fn("describe_function", "What one of the indexed functions does and the arguments it takes "
+                   "(a JSON schema), before calling it with call_function.",
+                   {"name": {"type": "string", "description": "The function's name, from the index."}}, ["name"])
+
+    def _schema_call_function(self) -> dict:
+        return _fn("call_function", "Run one of the indexed functions (see describe_function for its arguments).",
+                   {"name": {"type": "string", "description": "The function's name, from the index."},
+                    "arguments": {"type": "object", "description": "Its arguments.", "additionalProperties": True}},
+                   ["name"])
+
     def execute(self, name: str, args: dict) -> dict:
+        if name == "describe_function":
+            return self._describe_function(args or {})
+        if name == "call_function":
+            inner = str((args or {}).get("name") or "").strip()
+            if inner in self.META_FUNCTIONS or not inner:
+                return {"ok": False, "error": "name must be one of the indexed functions"}
+            inner_args = (args or {}).get("arguments") or {}
+            if isinstance(inner_args, str):
+                import json as _json
+
+                try:
+                    inner_args = _json.loads(inner_args)
+                except ValueError:
+                    return {"ok": False, "error": "arguments must be an object"}
+            return self.execute(inner, inner_args if isinstance(inner_args, dict) else {})
         entry = self._registry.get(name)
         if entry is None:
             return {"ok": False, "error": f"unknown function '{name}'"}
         cap, handler, _ = entry
+        if cap is None and name not in self._effective_names():
+            result = {"ok": False, "error": f"'{name}' is not available here"}
+            self._record(name, args, result, 0.0)
+            return result
         if cap is not None and not self.caps.has(cap):
             result = {"ok": False, "error": f"capability '{cap.value}' is not enabled"}
             self._record(name, args, result, 0.0)
@@ -240,6 +345,40 @@ class ToolDispatcher:
         r = getattr(s, "recorder", None)
         if r is not None:
             r.function_call(name, args or {}, result, latency)
+
+    # ------------------------------------------------------------------ #
+    # Charts in the chat                                                  #
+    # ------------------------------------------------------------------ #
+    def _send_chart(self, args: dict) -> dict:
+        from hani2.chat_media import chart_figure
+
+        series = args.get("series")
+        if not isinstance(series, list) or not series:
+            return {"ok": False, "error": "series must be a list of {name, x, y}"}
+        fig = chart_figure(str(args.get("kind") or "bar"), series, title=str(args.get("title") or ""),
+                           x_label=str(args.get("x_label") or ""), y_label=str(args.get("y_label") or ""))
+        ok = self.runtime.post(str(args.get("text") or ""), chart=fig, caption=args.get("caption") or None)
+        _log_agent_action(self.ss, "send_chart", str(args.get("title") or "")[:80])
+        return {"ok": bool(ok)}
+
+    def _schema_send_chart(self) -> dict:
+        return _fn(
+            "send_chart",
+            "Show a chart in the chat (with optional text above it). Use it when a picture explains "
+            "better than words: how the offers moved, what each issue is worth, how close a deal is.",
+            {
+                "kind": {"type": "string", "enum": ["bar", "line", "scatter", "pie"]},
+                "series": {"type": "array", "description": "One entry per series: {name, x: [...], y: [...]} "
+                           "(for pie: x are the labels, y the values).",
+                           "items": {"type": "object", "additionalProperties": True}},
+                "title": {"type": "string"},
+                "x_label": {"type": "string"},
+                "y_label": {"type": "string"},
+                "text": {"type": "string", "description": "Markdown shown above the chart."},
+                "caption": {"type": "string", "description": "A short caption under it."},
+            },
+            ["kind", "series"],
+        )
 
     # ------------------------------------------------------------------ #
     # Toasts                                                              #

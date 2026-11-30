@@ -2,7 +2,14 @@
 
 The Assistant is the AI helper that sits next to the participant while they negotiate. It lives in the **Assistant** dock on the right of the negotiation desk, and it can also reach the participant outside the dock: through notifications, the status board under the action panel, highlights and notes on the interface, layout changes and small panels it builds itself.
 
-Every session gets its own agent. The default agent is driven by a language model that calls functions (send a toast, fill the offer, highlight a button, and so on). You can replace it with your own Python class, with or without a language model. The [Assistant tutorial](../tutorials/assistant.md) builds nine such agents step by step.
+Every session gets its own agent. The default agent is driven by a language model that calls functions (send a toast, fill the offer, highlight a button, and so on). You can replace it with your own Python class, with or without a language model. The [Copilot tutorial](../tutorials/assistant.md) builds thirteen such agents step by step.
+
+!!! info "Two types of Assistant"
+    This page describes the **Copilot**, the full Assistant and the default. A study can instead run
+    **Advisors**: Assistants that only talk with the participant (text, pictures, charts, questions
+    and notifications), on a fixed screen with the scenario information beside the chat. Their
+    settings are the ones below, but they never get more than the chat abilities. See
+    [Assistant types](assistant-types.md) and the [Advisor tutorial](../tutorials/advisor.md).
 
 ![The assistant dock with a question and answer buttons](../assets/screens/tutorial-level7.png)
 
@@ -282,7 +289,8 @@ The agent reads `assistant_settings.json` from the settings folder (`~/negmas/ha
 | Key | Default | Meaning |
 |-----|---------|---------|
 | `mode` | `"on"` | Who gets the agent: `on`, `off` or `auto` (admins only). |
-| `agent_class` | `null` | Your agent class as `"module:Class"` or `"module.Class"`. `null` uses the built-in LLM agent. |
+| `agent_class` | `null` | Your agent class as `"module:Class"` or `"module.Class"`, used in Copilot studies. `null` uses the built-in LLM agent. |
+| `advisor_class` | `null` | Your Advisor class (a subclass of `Advisor`), used in [Advisor studies](assistant-types.md). `null` uses the built-in Advisor. |
 | `provider` | `"ollama"` | The litellm provider of the agent's language model (`openai`, `anthropic`, `ollama`, ...). |
 | `model` | `"qwen3:4b-instruct"` | The model name for that provider. |
 | `api_key_env` | `"OPENAI_API_KEY"` | Name of the environment variable that holds the API key. The key is passed only when the variable is set. |
@@ -294,6 +302,8 @@ The agent reads `assistant_settings.json` from the settings folder (`~/negmas/ha
 | `capabilities` | all `true` | The admin grant: one boolean per capability (see below). Missing keys default to `true`. |
 | `proactive` | all `false` | `on_negotiation_started`, `on_action_requested`, `on_negotiation_ended`: whether the agent speaks up unprompted on each event. |
 | `system_prompt` | built in | The default agent's instructions. An empty value restores the built-in prompt. |
+| `advisor_system_prompt` | `""` | The built-in Advisor's instructions. Empty: its own prompt. |
+| `function_schemas` | `"index"` | How the model meets the built-in functions: `index` (a one-line index in the system prompt, details on demand) or `all` (every granted function in full with every request). See [The function index](#the-function-index). |
 
 The [language models](llms.md) page explains providers, API keys and local models with Ollama.
 
@@ -304,6 +314,7 @@ A capability is one thing the agent may do. Each capability that is not effectiv
 | Key | Label in the UI | What it allows | Functions it unlocks |
 |-----|-----------------|----------------|----------------------|
 | `chat` | Chat | Talk in the assistant dock and ask questions | `message_user`, `ask_user` |
+| `chat_media` | Pictures and charts | Show pictures and charts in its chat messages | `send_chart`; the `image`, `chart` and `components` of `post` |
 | `toast` | Notifications | Pop up short notifications (kept in the notification list) | `send_toast` |
 | `pin` | Pinned messages | Pin messages above or below the negotiation; the screen makes room for them | `pin_message`, `unpin_message` |
 | `tool_enable` | Enable tools | Switch analysis tools on or off | `set_tool_enabled` |
@@ -603,12 +614,14 @@ Agent code runs in worker threads, never on the server's event loop. It may bloc
 | `name` | `"Assistant"` | The name shown in the dock header and on chat messages. |
 | `dispatcher_class` | `ToolDispatcher` | The dispatcher class. Set it to your subclass to add functions. |
 | `presentation` | `None` | How the agent appears from the start: `{"style": ..., "may_hide": ..., "may_show": ...}` (see [How the Assistant appears](#how-the-assistant-appears)). Needs `presentation`. |
+| `function_schemas` | `None` | `index` or `all`: how the model meets the built-in functions (see [The function index](#the-function-index)). `None`: the `function_schemas` setting. |
+| `assistant_type` | `"copilot"` | The [type](assistant-types.md) of the class: `copilot`, or `advisor` for a subclass of `Advisor`. Set by the base class; a study runs only its own type. |
 
 ### Helpers you can call
 
 | Helper | What it does |
 |--------|--------------|
-| `post(text, user=None)` | Post a chat message (markdown) from the agent. |
+| `post(text, user=None, *, image=None, chart=None, caption=None, components=None) -> bool` | Post a chat message (markdown) from the agent. With `chat_media` it may carry a picture (`image`: a PNG, JPEG, GIF, SVG or WebP file of at most 2 MB, or a `data:` URL; pictures are embedded, never loaded from another site), a chart (`chart`: a Plotly figure or figure dict, or a Matplotlib figure) with a `caption`, or display components from `hani2.tools.ui` (tables, outcome cards, progress bars; buttons and inputs are left out). |
 | `toast(message, level="info")` | Pop up a notification. `level` is `info`, `success`, `warning` or `error`. |
 | `show_on_board(text, append=False)` | Write markdown to the status board, replacing or appending. |
 | `pin_message(text, position="top", level="info", pin_id=None, dismissible=True) -> dict` | Pin markdown above (`top`) or below (`bottom`) the negotiation; the same `pin_id` replaces that pin. Returns `{"ok", "id"}`. Needs `pin`. |
@@ -681,7 +694,9 @@ that show deal values the participant may not see are not listed.
 | `ToolDispatcher(runtime)` | `runtime` is the agent. Available as `self.runtime`. |
 | `register_extra_tools()` | Override this hook to add your functions. Called at the end of `__init__`. |
 | `register(name, handler, schema, capability=None)` | Add or replace a function. `schema` is a zero-argument callable returning the schema. `capability=None` means always available. |
-| `schemas() -> list[dict]` | The schemas of the currently effective functions, as sent to the model. |
+| `schemas(acting=False) -> list[dict]` | The schemas sent to the model: in the `index` mode the core functions, your own functions and `describe_function` / `call_function` (with `acting`, also the offer and action functions); in the `all` mode every effective function. |
+| `all_schemas() -> list[dict]` | Every effective function's schema, whatever the mode. |
+| `index_text() -> str` | The index put in the system prompt (`""` in the `all` mode). |
 | `execute(name, args) -> dict` | Run a function by name. Returns `{"ok": False, "error": ...}` for unknown names or capabilities that are not effective. |
 | `caps` | Shortcut for `runtime.capabilities`. |
 | `ss` | Shortcut for `runtime.session_state`. |
@@ -715,11 +730,35 @@ class MyAgent(Assistant):
     dispatcher_class = MyTools
 ```
 
+### The function index
+
+A Copilot has some forty built-in functions. Sending all of them in full with every request costs
+tokens and buries the few that matter, so by default (`function_schemas: "index"`) the model gets:
+
+- in full, the core functions every turn needs (`get_negotiation_state`, `message_user`,
+  `ask_user`) and every function your own dispatcher adds;
+- at the end of the system prompt, once, an index of the other granted functions, one line each;
+- `describe_function(name)`, which returns one function's description and arguments, and
+  `call_function(name, arguments)`, which runs it.
+
+A turn that must act (the autopilot's) also gets the offer and action functions in full. A call
+through `call_function` runs, is gated and is recorded as the function it names, so recordings and
+the autopilot see `set_offer`, not `call_function`. Capabilities still apply when the function runs:
+one switched off since the index was written returns an error the model can read.
+
+Set `function_schemas` to `all` (in the settings, or as a class attribute) to send every granted
+function in full instead. An Advisor has only a handful of functions and always sends them in
+full. A [self-hosted](self-hosting.md) Assistant's host receives every granted function's schema
+and decides itself how its model meets them.
+
 ### Built-in functions
 
 | Function | Arguments | Gate |
 |----------|-----------|------|
 | `get_negotiation_state` | none | always |
+| `describe_function` | `name` | the `index` mode |
+| `call_function` | `name`, `arguments` | the `index` mode |
+| `send_chart` | `kind` (`bar`, `line`, `scatter`, `pie`), `series` (`{name, x, y}` each), `title`, `x_label`, `y_label`, `text`, `caption` | `chat_media` |
 | `show_on_board` | `content` (markdown or HTML), `append` | always |
 | `list_tools` | none (returns the tools and, with `tool_add`, `can_add`: tools it may add) | any of `tool_enable`, `tool_visibility`, `tool_order`, `tool_add`, `tool_use` |
 | `send_toast` | `message`, `level` (`info`, `success`, `warning`, `error`) | `toast` |

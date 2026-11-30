@@ -265,6 +265,16 @@ participant and the Assistant by **Participant's share**.""",
         "Market research", "Who gets statistics about how preferences in the scenario are usually distributed",
         "`none`, `assistant`, `human` or `both`.",
         section="Information", key="information.market_research.audience", docs="information.md"),
+    "assistant_type": Help(
+        'Assistant type', "Copilot (the full Assistant) or Advisor (an Assistant that only talks, on a fixed screen)",
+        "`copilot` (the default): the Assistant chats and, as far as its abilities are granted, acts in the negotiation, "
+        "shapes the screen and uses tools; the participant has every view and tool the study offers. `advisor`: the "
+        "Assistant only talks (messages with text, pictures and charts, questions, notifications); the screen is fixed "
+        "(the history and the offer area on one side, Preferences, Scenario Info and My Results above the chat on the "
+        "other) and no other tool is offered. A study runs only Assistants of its type: Advisor subclasses in an "
+        "Advisor study, any other Assistant in a Copilot study; one of the other type fails with an error. The "
+        "environment variable HANI2_ASSISTANT_TYPE (`hani2 --assistant-type`) wins over the study and the project.",
+        section="Defaults", docs="assistant-types.md"),
     "assistant_starts_on": Help(
         'Assistant starts on', "Whether a Prolific or online participant's Assistant starts switched on",
         'Off (the default): the participant switches their Assistant on when they want it. On: it is on from the first negotiation. The environment variable PROLIFIC_ASSISTANT_ON wins over the study and the project.',
@@ -886,6 +896,7 @@ REQUIRED = (
     "information.past_negotiations.human_share",
     "information.past_negotiations.preferences",
     "information.market_research.audience",
+    "assistant_type",
     "assistant_starts_on",
     "questionnaires",
     "questionnaires.named",

@@ -71,6 +71,7 @@ except Exception:  # pragma: no cover
 
 DEFAULT_CAPABILITIES: dict[str, bool] = {
     "chat": True,
+    "chat_media": True,
     "toast": True,
     "pin": True,
     "tool_enable": True,
@@ -142,6 +143,8 @@ and use it to guide the participant; ask them about what only they know. Be conc
 DEFAULT_ASSISTANT_SETTINGS: dict[str, Any] = {
     "mode": "on",
     "agent_class": None,
+    # the Assistant class of an Advisor study (assistant_type: advisor); empty: the built-in Advisor
+    "advisor_class": None,
     "provider": "ollama",
     "model": _default_model,
     "api_key_env": "OPENAI_API_KEY",
@@ -153,6 +156,12 @@ DEFAULT_ASSISTANT_SETTINGS: dict[str, Any] = {
     "capabilities": dict(DEFAULT_CAPABILITIES),
     "proactive": {"on_negotiation_started": False, "on_action_requested": False, "on_negotiation_ended": False},
     "system_prompt": DEFAULT_SYSTEM_PROMPT,
+    # the built-in Advisor's instructions (empty: its own default prompt)
+    "advisor_system_prompt": "",
+    # how a Copilot's language model meets the built-in functions: index (a one-line index in the
+    # system prompt; the model reads and runs one through describe_function / call_function) or all
+    # (every granted function's full schema with every request)
+    "function_schemas": "index",
     # tool classes (module:Class or path/to/file.py:Class) the agent may add
     "toolbox": [],
     # how the Assistant appears: style panel (opened from the header), persona (a movable

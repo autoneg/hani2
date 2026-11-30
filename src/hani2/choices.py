@@ -193,6 +193,11 @@ def assistant_options(session: "NegotiationSession", allowed: bool | list[str]) 
         pool = groups.expand_assistants(allowed, session.study_ref)
         if any(assignment.is_no_assistant(a) for a in allowed) and not any(assignment.is_no_assistant(a) for a in pool):
             pool.append(assignment.NO_ASSISTANT)
+    from hani2 import assistant_types
+
+    kind = getattr(session, "assistant_type", None) or assistant_types.COPILOT
+    # only Assistants of the study's type are offered (an Advisor study offers only Advisors)
+    pool = [p for p in pool if assignment.is_no_assistant(p) or assistant_types.fits(p, kind)]
     return list(dict.fromkeys(str(p) for p in pool))
 
 

@@ -106,7 +106,7 @@ def test_capability_lattice():
 
 def test_schemas_follow_capabilities():
     s = make_session()
-    names = lambda: {sc["function"]["name"] for sc in s.support_agent.dispatcher.schemas()}
+    names = lambda: {sc["function"]["name"] for sc in s.support_agent.dispatcher.all_schemas()}
     assert {"highlight", "annotate", "set_layout", "show_panel", "accept_offer"} <= names()
     s.support_agent.capabilities.set_user_capability("highlight", False)
     assert "highlight" not in names()
@@ -135,7 +135,9 @@ def test_llm_agent_tool_calls(scripted):
     assert s.is_my_turn()  # suggest mode: nothing sent
     assert any(h["target"] == "reject" for h in s.highlights)
     assert s.chat[-1]["text"] == "Prepared your counter-offer."
-    assert "accept_offer" in llm.calls[0]["tools"]
+    # the index mode: core functions in full, the rest indexed in the system prompt
+    assert "accept_offer" not in llm.calls[0]["tools"] and "call_function" in llm.calls[0]["tools"]
+    assert "- accept_offer:" in s.support_agent.messages[0]["content"]
 
 
 def test_llm_agent_full_autonomy_sends(scripted):

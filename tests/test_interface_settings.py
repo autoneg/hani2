@@ -131,7 +131,7 @@ def test_moving_tools_can_be_switched_off_per_study(hani2_home):
 def test_assistant_pins_messages_and_the_human_dismisses_them():
     s = make_session()
     d = s.support_agent.dispatcher
-    assert {"pin_message", "unpin_message"} <= {sc["function"]["name"] for sc in d.schemas()}
+    assert {"pin_message", "unpin_message"} <= {sc["function"]["name"] for sc in d.all_schemas()}
     r = d.execute("pin_message", {"text": "**Deadline** in 2 minutes", "position": "top", "id": "deadline"})
     assert r["ok"] and r["id"] == "deadline"
     d.execute("pin_message", {"text": "Keep this", "position": "bottom", "id": "keep", "dismissible": False})
@@ -145,7 +145,7 @@ def test_assistant_pins_messages_and_the_human_dismisses_them():
     assert [p["id"] for p in s.pins] == ["keep"]
     assert d.execute("unpin_message", {})["ok"] and s.pins == []
     s.support_agent.capabilities.set_user_capability("pin", False)
-    assert "pin_message" not in {sc["function"]["name"] for sc in d.schemas()}
+    assert "pin_message" not in {sc["function"]["name"] for sc in d.all_schemas()}
     assert not s.support_agent.pin_message("x")["ok"]
 
 
@@ -258,7 +258,7 @@ def test_assistant_place_from_settings_and_the_assistants_override():
     # the language model's function
     agent.dispatcher.execute("set_presentation", {"place": "beside"})
     assert _pres(s)["place"] == "beside" and _pres(s)["style"] == "panel"
-    schema = next(f for f in agent.dispatcher.schemas() if f["function"]["name"] == "set_presentation")
+    schema = next(f for f in agent.dispatcher.all_schemas() if f["function"]["name"] == "set_presentation")
     assert schema["function"]["parameters"]["properties"]["place"]["enum"] == ["beside", "tools"]
 
 
@@ -291,7 +291,7 @@ def test_presentation_needs_its_capability():
     assert _pres(s)["style"] == "panel"  # the class attribute is ignored without the capability
     assert not s.support_agent.set_presentation("persona")["ok"]
     assert _pres(s)["style"] == "panel"
-    assert "set_presentation" not in {f["function"]["name"] for f in s.support_agent.dispatcher.schemas()}
+    assert "set_presentation" not in {f["function"]["name"] for f in s.support_agent.dispatcher.all_schemas()}
 
 
 def test_admin_console_shows_interface_defaults_and_the_overrides_file(layered):

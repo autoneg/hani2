@@ -290,11 +290,11 @@ def find_file(kind: str, key: str, ref: Any = None) -> Group | None:
 # --------------------------------------------------------------------------- #
 # Built-in groups                                                              #
 # --------------------------------------------------------------------------- #
-def _tutorial_dir() -> Path | None:
+def _tutorial_dir(folder: str = "support_agent_tutorial") -> Path | None:
     import hani2
 
-    for cand in (Path(hani2.__file__).resolve().parents[2] / "examples" / "support_agent_tutorial",
-                 Path.cwd() / "examples" / "support_agent_tutorial"):
+    for cand in (Path(hani2.__file__).resolve().parents[2] / "examples" / folder,
+                 Path.cwd() / "examples" / folder):
         if cand.is_dir():
             return cand
     return None
@@ -308,27 +308,47 @@ TUTORIAL_ASSISTANTS = [
     "level10_toolsmith:ToolsmithAgent",
 ]
 
+#: the Advisor tutorial (module:Class), in level order (see hani2.assistant_types)
+ADVISOR_TUTORIAL_ASSISTANTS = [
+    "advisor1_echo:EchoAdvisor", "advisor2_rules:RulesAdvisor", "advisor3_llm:CoachAdvisor",
+    "advisor4_speak_up:SpeakUpAdvisor", "advisor5_charts:ChartAdvisor",
+]
+
 DEFAULT_ASSISTANT_SPEC = "hani2.assistant:Assistant"
+#: the built-in Advisor (an Assistant that only talks)
+DEFAULT_ADVISOR_SPEC = "hani2.assistant:Advisor"
 
 
-def default_assistant_spec(settings: dict | None = None) -> str:
-    """The configured Assistant class (``agent_class`` in assistant_settings.json), else the built-in one."""
+def default_assistant_spec(settings: dict | None = None, assistant_type: str | None = None) -> str:
+    """The configured Assistant class of ``assistant_type`` (default: the current study's): for a
+    Copilot ``agent_class`` in assistant_settings.json, for an Advisor ``advisor_class``, else the
+    built-in one."""
+    from hani2 import assistant_types
+
     if settings is None:
         from hani2.support_agent import runtime
 
         settings = runtime.load_support_agent_settings()
+    kind = assistant_types.normalise(assistant_type) if assistant_type else assistant_types.study_assistant_type()
+    if kind == assistant_types.ADVISOR:
+        return str((settings or {}).get("advisor_class") or "").strip() or DEFAULT_ADVISOR_SPEC
     return str((settings or {}).get("agent_class") or "").strip() or DEFAULT_ASSISTANT_SPEC
 
 
-def tutorial_assistants() -> list[str]:
-    """The example tutorial Assistants, when the examples folder is present (else ``[]``)."""
+def tutorial_assistants(assistant_type: str | None = None) -> list[str]:
+    """The example tutorial Assistants of ``assistant_type`` (default: the current study's), when the
+    examples folder is present (else ``[]``)."""
     import importlib.util
 
-    d = _tutorial_dir()
+    from hani2 import assistant_types
+
+    kind = assistant_types.normalise(assistant_type) if assistant_type else assistant_types.study_assistant_type()
+    advisor = kind == assistant_types.ADVISOR
+    d = _tutorial_dir("advisor_tutorial" if advisor else "support_agent_tutorial")
     if d is not None:
         _add_syspath([str(d)])
     out = []
-    for spec in TUTORIAL_ASSISTANTS:
+    for spec in (ADVISOR_TUTORIAL_ASSISTANTS if advisor else TUTORIAL_ASSISTANTS):
         mod = spec.split(":")[0]
         try:
             if importlib.util.find_spec(mod) is not None:
@@ -339,8 +359,10 @@ def tutorial_assistants() -> list[str]:
 
 
 BUILTIN_DESCRIPTIONS = {
-    (ASSISTANT, "default"): "The configured Assistant (agent_class in assistant_settings.json, else the built-in one)",
-    (ASSISTANT, "tutorial"): "The tutorial Assistants (examples/support_agent_tutorial), when present",
+    (ASSISTANT, "default"): "The configured Assistant of the study's type (agent_class, or advisor_class for an "
+                            "Advisor study, in assistant_settings.json; else the built-in one)",
+    (ASSISTANT, "tutorial"): "The tutorial Assistants of the study's type (examples/support_agent_tutorial, or "
+                             "examples/advisor_tutorial for an Advisor study), when present",
     (OPPONENT, "llm"): "Negotiators driven by a language model",
     (OPPONENT, "template"): "Strategy negotiators that talk with text templates (no language model)",
     (OPPONENT, "notext"): "Strategy negotiators without text",

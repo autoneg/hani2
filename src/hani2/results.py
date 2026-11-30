@@ -66,7 +66,7 @@ ATTRIBUTION_COLUMNS = ["assistant", "assistant_group", "assistant_class", "assis
 #: the scheduling methods that chose the opponent, the Assistant and the scenario type
 #: (see hani2.scheduling; "" when HANI2 did not schedule that part)
 #: the experimental condition (see NegotiationSession.ablation_condition and hani2.evaluation.ablation)
-CONDITION_COLUMNS = ["assistant_condition", "oracle", "opponent_info_tools", "autopilot_driver"]
+CONDITION_COLUMNS = ["assistant_condition", "oracle", "opponent_info_tools", "autopilot_driver", "assistant_type"]
 
 
 def _condition(ss: dict) -> dict[str, Any]:
@@ -78,7 +78,9 @@ def _condition(ss: dict) -> dict[str, Any]:
     drv = c.get("autopilot_driver") or ""
     return dict(assistant_condition=c.get("assistant", ""), oracle=bool(c.get("oracle")),
                 opponent_info_tools=bool(c.get("opponent_info_tools")),
-                autopilot_driver=drv if ss.get("autopilot_used") else "")
+                autopilot_driver=drv if ss.get("autopilot_used") else "",
+                # copilot | advisor: the type of Assistant the study runs (see hani2.assistant_types)
+                assistant_type=str(ss.get("assistant_type") or "copilot"))
 
 
 SCHEDULING_COLUMNS = ["opponent_scheduling", "assistant_scheduling", "scenario_scheduling"]

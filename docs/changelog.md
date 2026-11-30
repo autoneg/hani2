@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased
+
+Two types of Assistant, and a lighter prompt for the full one.
+
+- **Advisor and Copilot.** A project or study sets `assistant_type`: `copilot` (the default, the
+  full Assistant as before) or `advisor`, an Assistant that only talks with the participant. An
+  Advisor answers messages and speaks up on its own with text, pictures, charts, questions with
+  answer buttons and notifications; it never changes the screen or acts in the negotiation. Its
+  screen is fixed for everyone: the history and the offer area on one side, Preferences, Scenario
+  Info and My Results above the chat on the other (three tabs on phones), with no other tool, no
+  view switch and no tool moving. A study runs only Assistants of its type; one of the other type
+  fails with a clear error, and saving a study whose pool mixes types is refused. Set it in the
+  console (**Projects**, *Assistant type*), in study.yaml / project.yaml, with
+  `hani2 --assistant-type advisor` (an `--assistant` that is an Advisor sets it by itself) or, for an
+  admin, `?assistant_type=` in the URL. See [Assistant types](guide/assistant-types.md).
+- **`Advisor`**, a new base class (`from hani2.assistant import Advisor`): override `reply`,
+  `on_start`, `on_turn` or `on_end` and return the text; call `say`, `notify`, `ask` and `context`.
+  Without overrides it chats through a language model. `advisor_class` and
+  `advisor_system_prompt` in assistant_settings.json give an Advisor study its Assistant and the
+  built-in Advisor's prompt. The new [Build an Advisor](tutorials/advisor.md) tutorial has five
+  short levels (`examples/advisor_tutorial`); the old tutorial is now *Build a Copilot*.
+- **Pictures and charts in the chat** (a new ability, `chat_media`, on by default): `post` and `say`
+  take `image=` (a picture file, embedded in the message), `chart=` (a Plotly or Matplotlib figure) and display
+  `components=`, and the language model has `send_chart`. Copilots have it too.
+- **The function index.** A Copilot's language model no longer receives every function's schema
+  with every request: it gets the core functions and the Assistant's own in full, a one-line index
+  of the rest in its system prompt, and `describe_function` / `call_function` to use them.
+  `function_schemas: all` (a setting or a class attribute) brings back the old behaviour. Calls
+  through the index are gated and recorded as the function they name.
+- `make_session(assistant_type=...)` runs a headless session of either type; `:tutorial` and
+  `:default` follow the study's type; the library shows each Assistant's type.
+
 ## 0.3.0 (2026-11-28)
 
 Solo, Paired and Mixed studies with fair assignment of Assistants, user-defined scores over every

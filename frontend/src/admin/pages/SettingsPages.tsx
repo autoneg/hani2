@@ -464,7 +464,9 @@ export const ASSISTANT_GROUPS: FieldGroup[] = [
     footer: "Participants can narrow these permissions in their own settings, never widen them.",
     fields: [
       { id: "assistant-mode", path: "mode", label: "Who gets the Assistant", type: "select", options: [{ value: "on", label: "Everyone" }, { value: "auto", label: "Admins only" }, { value: "off", label: "Nobody" }] },
-      { id: "assistant-class", path: "agent_class", label: "Assistant class", hint: "module:Class of your own Assistant; empty for the built-in one. Pools and groups are in Assistants.", type: "text", mono: true, emptyNull: true, placeholder: "my_agent:MyAgent" },
+      { id: "assistant-class", path: "agent_class", label: "Assistant class (Copilot)", hint: "module:Class of your own Copilot, used where the study's type is copilot; empty for the built-in one. Pools and groups are in Assistants.", type: "text", mono: true, emptyNull: true, placeholder: "my_agent:MyAgent", keywords: "copilot agent_class" },
+      { id: "advisor-class", path: "advisor_class", label: "Advisor class", hint: "module:Class of your own Advisor (an Advisor subclass), used where the study's type is advisor (Projects: Assistant type); empty for the built-in Advisor.", type: "text", mono: true, emptyNull: true, placeholder: "my_advisor:MyAdvisor", keywords: "advisor chat simplified assistant_type" },
+      { id: "assistant-function-schemas", path: "function_schemas", label: "Functions the model sees", hint: "Index (the default): a one-line index of the built-in functions in the system prompt; the model reads one (describe_function) and runs it (call_function) when it needs it, and only a few core functions and the Assistant's own are sent in full. All: every granted function's full schema with every request. A Copilot class may fix it (function_schemas); an Advisor always sends its few functions in full.", type: "select", options: [{ value: "index", label: "An index, details on demand" }, { value: "all", label: "Every function in full" }], keywords: "function schemas tools index prompt" },
       { id: "assistant-toolbox", path: "toolbox", label: "Tools it may add", hint: "Tool classes (module:Class) the Assistant may add to the page, besides the registered tools", type: "tags", placeholder: "pkg.mod:Tool", keywords: "toolbox tools assistant add" },
       { id: "assistant-autonomy", path: "autonomy", label: "Highest autonomy", hint: "Suggest: points at buttons. Semi: sends counter-offers, asks before accept/end. Full: acts.", type: "select", options: [{ value: "suggest", label: "Suggest" }, { value: "semi", label: "Semi" }, { value: "full", label: "Full" }] },
     ],
@@ -500,7 +502,8 @@ export const ASSISTANT_GROUPS: FieldGroup[] = [
       { id: "assistant-persona-movable", path: "presentation.persona_movable", label: "Participants may move the character", type: "toggle", showIf: (s) => (s.get("presentation.style") ?? "panel") !== "panel" },
     ],
   },
-  { title: "System prompt", fields: [{ id: "assistant-system-prompt", path: "system_prompt", label: "System prompt", type: "textarea", rows: 12 }] },
+  { title: "System prompt", fields: [{ id: "assistant-system-prompt", path: "system_prompt", label: "System prompt", type: "textarea", rows: 12 },
+    { id: "advisor-system-prompt", path: "advisor_system_prompt", label: "Advisor's system prompt", hint: "The built-in Advisor's instructions; empty for its own default", type: "textarea", rows: 8, keywords: "advisor prompt" }] },
 ];
 const abilities = (meta: any): FieldGroup => ({
   title: "Abilities granted",

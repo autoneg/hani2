@@ -172,6 +172,27 @@ def _check_assistant_class(klass: str) -> None:
 _check_support_agent_class = _check_assistant_class  # old name
 
 
+def _apply_assistant_type(value: Optional[str], assistant: Optional[str]) -> None:
+    """``--assistant-type`` (copilot | advisor) into ``HANI2_ASSISTANT_TYPE``; without it, an
+    ``--assistant`` class that is an Advisor sets ``advisor`` (so ``hani2 --assistant my.py:MyAdvisor``
+    just works)."""
+    from hani2 import assistant_types
+
+    if value:
+        if not assistant_types.valid(value):
+            raise typer.BadParameter(f"{value!r}: use copilot or advisor", param_hint="--assistant-type")
+        os.environ[assistant_types.ENV_VAR] = assistant_types.normalise(value)
+        return
+    from hani2.support_agent.settings import parse_assistant_choice
+
+    try:
+        _, klass = parse_assistant_choice(assistant) if assistant else ("", None)
+    except ValueError:
+        return
+    if klass and assistant_types.spec_type(os.environ.get("HANI2_ASSISTANT_CLASS") or klass) == assistant_types.ADVISOR:
+        os.environ[assistant_types.ENV_VAR] = assistant_types.ADVISOR
+
+
 def _check_assistants(value: str) -> str:
     """Fail early when the Assistant pool is empty or a member does not load;
     returns the list with file paths made absolute."""
@@ -251,6 +272,7 @@ def main(
     assistant: Annotated[Optional[str], typer.Option("--assistant", help="Assistant: on (everyone), off (nobody), auto (admins only), or an Assistant class to run for everyone (pkg.module:Class or path/to/file.py:Class).")] = None,
     assistants: Annotated[Optional[str], typer.Option("--assistants", help="Assistant pool: comma-separated Assistant classes and/or Assistant groups (:default, :tutorial, or a group file's key). With more than one, each human keeps one Assistant, balanced across the humans of a study.")] = None,
     no_assistant: Annotated[bool, typer.Option("--no-assistant", help="Run without the Assistant (same as --assistant off).")] = False,
+    assistant_type: Annotated[Optional[str], typer.Option("--assistant-type", help="copilot (the full Assistant: it can act and shape the screen) or advisor (an Assistant that only talks, on a fixed screen). Overrides assistant_type of every study; without it, an --assistant class that is an Advisor starts the server in advisor mode.")] = None,
     support_agent: Annotated[Optional[str], typer.Option("--support-agent", hidden=True, help="Old name of --assistant.")] = None,
     no_support_agent: Annotated[bool, typer.Option("--no-support-agent", hidden=True, help="Old name of --no-assistant.")] = False,
     tools: Annotated[Optional[str], typer.Option("--tools", help="Extra tools: comma-separated tool classes (pkg.module:Class or path/to/file.py:Class) and/or tool folders and .py files (every tool in them). Tools with timing 'agent' appear only when the Assistant adds them.")] = None,
@@ -317,6 +339,7 @@ def main(
     _apply_assistant_choice("off" if (no_assistant or no_support_agent) else _assistant_option(assistant, support_agent))
     if assistants:
         os.environ["HANI2_ASSISTANTS"] = _check_assistants(assistants)
+    _apply_assistant_type(assistant_type, assistant or support_agent)
     if tools:
         os.environ["HANI2_TOOLS"] = _check_tools(tools)
     if models:

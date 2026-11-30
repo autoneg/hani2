@@ -682,10 +682,15 @@ def _class_items(kind: str, la: Layer) -> list[dict[str, Any]]:
         for spec in [s.strip() for s in raw.split(",") if s.strip() and not composition.is_ref(s)]:
             add(spec, "registered", description="HANI2_CUSTOM_AGENTS")
     else:
-        add(groups.DEFAULT_ASSISTANT_SPEC, "builtin", "Assistant", "The built-in Assistant")
-        for spec in groups.tutorial_assistants():
-            add(spec, "builtin", description="Tutorial Assistant")
-        add(groups.default_assistant_spec(), "registered", description="agent_class in assistant_settings.json")
+        add(groups.DEFAULT_ASSISTANT_SPEC, "builtin", "Assistant", "The built-in Copilot (the full Assistant)")
+        add(groups.DEFAULT_ADVISOR_SPEC, "builtin", "Advisor", "The built-in Advisor (an Assistant that only talks)")
+        for kind_ in ("copilot", "advisor"):
+            for spec in groups.tutorial_assistants(kind_):
+                add(spec, "builtin", description=f"{kind_.capitalize()} tutorial")
+        add(groups.default_assistant_spec(assistant_type="copilot"), "registered",
+            description="agent_class in assistant_settings.json")
+        add(groups.default_assistant_spec(assistant_type="advisor"), "registered",
+            description="advisor_class in assistant_settings.json")
     for e in index_entries(kind, la.chain()):
         items[e["name"].lower()] = {"name": e["name"], "title": e.get("title") or e["name"],
                                     "description": e.get("description") or "", "source": e.get("source", "uploaded"),
@@ -699,6 +704,11 @@ def _class_items(kind: str, la: Layer) -> list[dict[str, Any]]:
             if not composition.is_ref(m) and lk(m, False) is None and m.lower() not in known:
                 known.add(m.lower())
                 add(m, "registered", description=f"listed in group {g['name']}")
+    if kind == "assistants":
+        from hani2 import assistant_types
+
+        for it in items.values():  # copilot | advisor | None (a hosted one takes the study's type)
+            it["assistant_type"] = assistant_types.spec_type(it.get("spec") or it["name"])
     return list(items.values())
 
 

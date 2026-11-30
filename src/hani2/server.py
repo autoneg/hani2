@@ -633,6 +633,8 @@ def _dispatch_msg(s: NegotiationSession, msg: dict[str, Any]) -> Any:
     if t == "tool_layout":
         if not s.admin_prefs.get("allow_moving_tools", True) and msg.get("op") in ("move",):
             return None
+        if getattr(s, "is_advisor", False) and msg.get("op") in ("move", "hide", "enable", "restore"):
+            return None  # an Advisor's screen is fixed
         c = s.tool_controller
         op, name = msg.get("op"), msg.get("name")
         if op in ("show", "hide", "enable", "focus"):

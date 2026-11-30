@@ -7,6 +7,7 @@ patches and class checks see one set of objects. ``hani2.support_agent`` stays
 importable (old name)::
 
     from hani2.assistant import Assistant          # new
+    from hani2.assistant import Advisor            # an Assistant that only talks
     from hani2.support_agent import SupportAgent   # old; the same class
 """
 
@@ -14,7 +15,9 @@ import importlib as _importlib
 import sys as _sys
 
 from hani2.support_agent import (
+    Advisor,
     Assistant,
+    Copilot,
     Autonomy,
     Capability,
     CapabilityState,
@@ -33,6 +36,8 @@ del _name, _mod
 
 __all__ = [
     "Assistant",
+    "Advisor",
+    "Copilot",
     "SupportAgent",
     "ToolDispatcher",
     "make_function_schema",

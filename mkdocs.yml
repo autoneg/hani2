@@ -103,6 +103,7 @@ nav:
       - Offer generators: guide/offer-generators.md
       - Showing other preferences: guide/preferences.md
       - Assistant: guide/assistant.md
+      - "Assistant types: Advisor and Copilot": guide/assistant-types.md
       - Who knows what: guide/information.md
       - Autopilot: guide/autopilot.md
       - WebMCP (browser agents): guide/webmcp.md
@@ -134,7 +135,8 @@ nav:
       - Questionnaires: guide/questionnaires.md
       - Prolific: guide/prolific.md
   - Tutorials:
-      - Build an Assistant: tutorials/assistant.md
+      - Build an Advisor: tutorials/advisor.md
+      - Build a Copilot: tutorials/assistant.md
       - Build a tool: tutorials/tools.md
       - Shape the interface: tutorials/interface.md
   - Reference:

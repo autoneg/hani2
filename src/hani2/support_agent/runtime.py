@@ -29,7 +29,8 @@ import traceback
 import uuid
 from typing import TYPE_CHECKING, Any
 
-from hani2.support_agent.capabilities import ADMIN_ONLY_CAPABILITIES, CAPABILITY_INFO, Autonomy, Capability, CapabilityState
+from hani2.support_agent.capabilities import (ADMIN_ONLY_CAPABILITIES, ADVISOR_CAPABILITIES, CAPABILITY_INFO, Autonomy,
+                                              Capability, CapabilityState)
 from hani2.support_agent.settings import load_support_agent_settings, support_agent_enabled
 from hani2 import events as ev
 from hani2.support_agent.tools import ToolDispatcher, _log_agent_action
@@ -128,13 +129,26 @@ class SupportAgent:
     #: Set here by the Assistant's author, it applies without the ``model_choice`` capability
     #: (which only lets the Assistant switch sequences at run time; see :meth:`use_model_sequence`).
     model_sequence: str = ""
+    #: ``copilot`` (this class) or ``advisor`` (:class:`Advisor`): which studies may run it
+    #: (see :mod:`hani2.assistant_types`)
+    assistant_type: str = "copilot"
+    #: the most this type of Assistant may do (``None``: whatever the admin grants)
+    capability_ceiling: frozenset[str] | None = None
+    #: how the language model meets the built-in functions: ``index`` (a one-line index of them in
+    #: the system prompt; the model reads one with ``describe_function`` and calls it with
+    #: ``call_function``, and only a few core functions and your own are sent in full) or ``all``
+    #: (every granted function's full schema with every request). ``None``: the ``function_schemas``
+    #: setting, else ``index`` (an :class:`Advisor`, with few functions: ``all``).
+    function_schemas: str | None = None
 
     def __init__(self, session_state: dict[str, Any], settings: dict):
         self.session_state = session_state
         self.settings = settings
+        self._quiet = threading.local()
         self.capabilities = CapabilityState(
             admin_capabilities=settings.get("capabilities", {}),
             admin_autonomy=settings.get("autonomy", "suggest"),
+            ceiling=self._ceiling(),
         )
         prompt = self.build_system_prompt()
         if self.capabilities.has(Capability.OPPONENT_UTILITY):
@@ -142,6 +156,10 @@ class SupportAgent:
         self.messages: list[dict] = [{"role": "system", "content": prompt}]
         self._busy = threading.Lock()
         self.dispatcher = self.make_dispatcher()
+        self.dispatcher.function_mode = self.function_mode()
+        index = self.dispatcher.index_text()
+        if index:
+            self.messages[0]["content"] = (prompt + "\n\n" + index) if prompt else index
         default_enabled = bool(session_state.get("support_agent_default_enabled", True))
         self.user_enabled = bool(session_state.get("support_agent_user_enabled", default_enabled))
         session_state["support_agent_user_enabled"] = self.user_enabled
@@ -176,6 +194,31 @@ class SupportAgent:
 
     def build_system_prompt(self) -> str:
         return str(self.settings.get("system_prompt", ""))
+
+    def _function_schemas(self, acting: bool = False) -> list[dict]:
+        """The schemas a request sends (a dispatcher that overrides ``schemas()`` without ``acting``
+        still works)."""
+        if type(self.dispatcher).schemas is ToolDispatcher.schemas:
+            return self.dispatcher.schemas(acting=acting)
+        return self.dispatcher.schemas()  # a subclass's own choice of functions (no acting argument)
+
+    def _ceiling(self) -> frozenset[str] | None:
+        """The most this Assistant may do: the class's own ceiling, and in an Advisor study never more
+        than :data:`ADVISOR_CAPABILITIES`, whatever the class says (the study decides, not the class)."""
+        own = type(self).capability_ceiling
+        sess = self.session_state.get("_session")
+        if self.assistant_type == "advisor" or getattr(sess, "is_advisor", False):
+            return ADVISOR_CAPABILITIES if own is None else frozenset(own) & ADVISOR_CAPABILITIES
+        return None if own is None else frozenset(own)
+
+    def function_mode(self) -> str:
+        """``index`` or ``all``: see :attr:`function_schemas`."""
+        if type(self.dispatcher).schemas is not ToolDispatcher.schemas:
+            return "all"  # the dispatcher chooses its functions itself: no index around it
+        for v in (type(self).function_schemas, self.settings.get("function_schemas")):
+            if str(v or "").strip().lower() in ("index", "all"):
+                return str(v).strip().lower()
+        return "all" if self.assistant_type == "advisor" else "index"
 
     def make_dispatcher(self) -> ToolDispatcher:
         return self.dispatcher_class(self)
@@ -224,9 +267,34 @@ class SupportAgent:
     # ------------------------------------------------------------------ #
     # Talking to the human                                                 #
     # ------------------------------------------------------------------ #
-    def post(self, text: str, user: str | None = None) -> None:
-        """Post a chat message from the agent."""
-        self.session.add_chat(user or self.name, str(text))
+    def post(self, text: str = "", user: str | None = None, *, image: str | None = None, chart: Any = None,
+             caption: str | None = None, components: list | None = None) -> bool:
+        """Post a chat message from the agent: markdown ``text`` and, with the ``chat_media``
+        capability, a picture (``image``: a ``data:`` URL, PNG bytes or a path to a PNG / JPEG / SVG / GIF
+        file), a chart (``chart``: a Plotly figure or figure dict, or a Matplotlib figure) with an
+        optional ``caption``, or display components (``components``: ``hani2.tools.ui`` components
+        such as ``ui.table``, ``ui.outcome`` or ``ui.progress``; buttons and inputs are left out).
+        Without ``chat_media`` only the text is posted. Returns whether anything was posted."""
+        from hani2 import chat_media
+
+        parts: list = []
+        if image is not None or chart is not None or components:
+            if self.capabilities.has(Capability.CHAT_MEDIA):
+                parts = chat_media.components(image=image, chart=chart, caption=caption, components=components)
+                size = len(json.dumps(parts, default=str))
+                used = sum(len(json.dumps(m.get("components"), default=str)) for m in self.session.chat
+                           if m.get("components"))
+                if used + size > chat_media.MAX_SESSION_MEDIA:
+                    print("[hani2] the Assistant's picture or chart was left out: the chat holds "
+                          f"{chat_media.MAX_SESSION_MEDIA // 1_000_000} MB of media already")
+                    parts = []
+            else:
+                print("[hani2] the Assistant's picture or chart was left out: chat_media is not granted")
+        text = "" if text is None else str(text)
+        if not text and not parts:
+            return False
+        self.session.add_chat(user or self.name, text, extra={"components": parts} if parts else None)
+        return True
 
     def toast(self, message: str, level: str = "info") -> bool:
         """A pop-up notification (needs the ``toast`` capability; falls back to chat)."""
@@ -252,7 +320,12 @@ class SupportAgent:
         return self.session.unpin(pin_id, by="assistant")
 
     def show_on_board(self, text: str, append: bool = False) -> bool:
-        """Write markdown to the always-visible status board."""
+        """Write markdown to the always-visible status board. An Advisor's screen has none: the text
+        goes to the chat (and nowhere, for the built-in reserved-value warning, which notifies)."""
+        if self.capabilities.ceiling is not None:
+            if getattr(self._quiet, "board", False):
+                return False
+            return self.post(text)
         s = self.session
         with s.lock:
             s.board = (s.board + "\n\n" + text) if (append and s.board) else str(text)
@@ -700,6 +773,13 @@ class SupportAgent:
 
     def warn_if_draft_below_reserved(self) -> None:
         """Warn (once until fixed) when the draft is worth less than the reserved value."""
+        self._quiet.board = True  # an Advisor (no status board) only notifies
+        try:
+            self._warn_if_draft_below_reserved()
+        finally:
+            self._quiet.board = False
+
+    def _warn_if_draft_below_reserved(self) -> None:
         if not self.user_enabled:
             return
         try:
@@ -1049,7 +1129,7 @@ class SupportAgent:
                 if context_note and user_text is None:
                     system_note = f"{context_note}\n\n---\n{system_note}"
                 self.messages.append({"role": "user", "content": system_note})
-            tools = self.dispatcher.schemas()
+            tools = self._function_schemas(acting=force_action)
             max_iter = int(self.settings.get("max_tool_iterations", 10))
             if self._harness_turn(tools, executed, output_channel, force_action=force_action):
                 return executed
@@ -1301,7 +1381,7 @@ class SupportAgent:
                 result = self.dispatcher.execute(name, args)
             except Exception as e:  # noqa: BLE001
                 result = {"ok": False, "error": str(e)}
-            executed.add(_executed_name(name, result))
+            executed.add(_executed_name(self.dispatcher.called_name(name, args), result))
             self.messages.append({"role": "tool", "tool_call_id": call_id, "name": name,
                                   "content": json.dumps(result, default=str)})
             return result
@@ -1346,7 +1426,7 @@ class SupportAgent:
             result = {"ok": False, "error": str(e)}
         self.messages.append({"role": "tool", "tool_call_id": tc.get("id", name), "name": name,
                               "content": json.dumps(result, default=str)})
-        return _executed_name(name, result)
+        return _executed_name(self.dispatcher.called_name(name, args), result)
 
 
 def _executed_name(name: str, result: Any) -> str:
@@ -1419,6 +1499,124 @@ def load_class(path: str) -> type:
 
 #: the Assistant's class (``SupportAgent`` is its old name; both are the same object)
 Assistant = SupportAgent
+#: the full Assistant's type name (see :mod:`hani2.assistant_types`); the same class
+Copilot = SupportAgent
+
+ADVISOR_SYSTEM_PROMPT = """You are the Advisor, an AI assistant who helps one human negotiator during a live \
+negotiation against an opponent. You can only talk with them: you cannot change their screen, fill \
+in or send offers, or act in the negotiation; they do all of that themselves.
+
+Each message comes with the current negotiation state (the issues, the offers so far and what they \
+are worth to the human, the reserved value and the time left). Use it to answer precisely. Explain \
+your reasoning briefly, suggest concrete offers when that helps, and warn the human before they \
+accept or send something worse for them than no deal. When a picture says more than words, call \
+send_chart. Ask the human with ask_user when you need their choice. Be concise and friendly.
+
+In some negotiations you and the human know different things: the state then has an \
+"information" section saying who holds what. Call get_private_information for what only you \
+know, and ask the human about what only they know."""
+
+
+class Advisor(SupportAgent):
+    """An Assistant that only talks with the participant (see :mod:`hani2.assistant_types`).
+
+    It answers the participant's messages and may speak up on its own: text, pictures, charts,
+    questions with answer buttons and notifications. It never changes the interface or acts in the
+    negotiation. Override any of these (all optional; without them the Advisor is an LLM chat
+    partner that sees the live negotiation):
+
+    * :meth:`reply` — answer a message: return the text (or ``None`` to stay silent);
+    * :meth:`on_start`, :meth:`on_turn`, :meth:`on_end` — speak up when the negotiation starts, when
+      it is the participant's turn and when it ends: return the text (or ``None``);
+    * :meth:`build_system_prompt` — the model's instructions.
+
+    And use these to talk:
+
+    * :meth:`say` — a chat message, with an optional picture or chart;
+    * :meth:`notify` — a pop-up notification;
+    * :meth:`ask` — a question with answer buttons (waits for the answer);
+    * :meth:`context` — the live negotiation (read only);
+    * :meth:`ask_llm` — one prompt to the study's language model.
+    """
+
+    assistant_type = "advisor"
+    capability_ceiling = ADVISOR_CAPABILITIES
+    name = "Advisor"
+    #: an Advisor has a handful of functions: they are always sent in full (no index)
+    function_schemas = "all"
+
+    def __init__(self, session_state: dict[str, Any], settings: dict):
+        # unprompted messages go to the chat, which is always on screen (the participant may still pick toasts)
+        session_state.setdefault("support_proactive_delivery", "chat")
+        super().__init__(session_state, settings)
+
+    def build_system_prompt(self) -> str:
+        return str(self.settings.get("advisor_system_prompt") or "").strip() or ADVISOR_SYSTEM_PROMPT
+
+    # -- what an Advisor author overrides ------------------------------------
+    def reply(self, text: str) -> str | None:
+        """The participant sent ``text``: return the answer (``None``: say nothing). The default
+        asks the language model, with the live negotiation attached, and posts its answer itself."""
+        self._run_turn(user_text=text, context_note=self._context_snapshot())
+        return None
+
+    def on_start(self) -> str | None:
+        """The negotiation started: return a message for the chat, or ``None``."""
+        return None
+
+    def on_turn(self) -> str | None:
+        """It is the participant's turn (the opponent just answered): return a message, or ``None``."""
+        return None
+
+    def on_end(self) -> str | None:
+        """The negotiation ended: return a message (a debrief), or ``None``."""
+        return None
+
+    # -- talking ---------------------------------------------------------------
+    def say(self, text: str = "", *, image: Any = None, chart: Any = None, caption: str | None = None,
+            components: list | None = None) -> bool:
+        """A chat message: markdown ``text`` and optionally a picture (``image``: a picture file or a
+        ``data:`` URL; pictures are embedded, never loaded from elsewhere), a chart (``chart``: a Plotly figure or dict, or a Matplotlib figure)
+        with a ``caption``, or display components (``hani2.tools.ui``: tables, outcome cards …)."""
+        return self.post(text, image=image, chart=chart, caption=caption, components=components)
+
+    def notify(self, text: str, level: str = "info") -> bool:
+        """A pop-up notification (``level``: info, success, warning or error); in the chat when
+        notifications are not granted."""
+        return self.toast(text, level)
+
+    def ask(self, question: str, options: list[str] | None = None, timeout: float = 180.0) -> str | None:
+        """Ask in the chat, with ``options`` as answer buttons (the participant may also type an
+        answer), and wait for it. ``None``: no answer within ``timeout`` seconds."""
+        return self.ask_user(question, options, timeout)
+
+    # -- the session's entry points ----------------------------------------------
+    def handle_user_message(self, text: str) -> None:
+        if not self.user_enabled:
+            self.post("(The assistant is turned off. Switch it on to chat.)")
+            return
+        if self._answer_question(text):
+            return
+        out = self.reply(text)
+        if out:
+            self.say(str(out))
+
+    _HOOKS = {"negotiation_started": "on_start", "action_requested": "on_turn", "negotiation_ended": "on_end"}
+
+    def on_event(self, event_name: str, nmi=None) -> None:
+        hook = self._HOOKS.get(event_name)
+        if hook is not None and getattr(type(self), hook) is not getattr(Advisor, hook):
+            if event_name == "action_requested":
+                self._below_reserved_warned = False
+            if not self.user_enabled:
+                return
+            out = getattr(self, hook)()
+            if out:
+                self.say(str(out))
+            return
+        super().on_event(event_name, nmi)  # the LLM's proactive turns, as the admin switched them on
+
+
 
 
 def resolve_agent_class(settings: dict) -> type[SupportAgent]:
@@ -1445,22 +1643,28 @@ class AssistantLoadError(RuntimeError):
     """An assigned Assistant could not be imported or created."""
 
 
-def load_assistant_class(spec: str) -> type[SupportAgent]:
+def load_assistant_class(spec: str, assistant_type: str | None = None) -> type[SupportAgent]:
     """Load an Assistant class strictly (raises :class:`AssistantLoadError`). A hosted Assistant
     (``remote:<name>``, ``remote+https://…``) gives an adapter class bound to its address (see
-    :mod:`hani2.hosting`)."""
+    :mod:`hani2.hosting`), of ``assistant_type``. With ``assistant_type`` (``copilot`` or
+    ``advisor``, see :mod:`hani2.assistant_types`) a class of the other type is refused."""
+    from hani2 import assistant_types
     from hani2.hosting.protocol import is_remote_spec
 
     if is_remote_spec(spec):
         from hani2.hosting.assistant import remote_assistant_class
 
-        return remote_assistant_class(spec)
+        return remote_assistant_class(spec, assistant_type or assistant_types.COPILOT)
     try:
         klass = load_class(spec)
     except Exception as e:  # noqa: BLE001
         raise AssistantLoadError(f"cannot import the Assistant {spec!r}: {type(e).__name__}: {e}") from e
     if not (isinstance(klass, type) and issubclass(klass, SupportAgent)):
         raise AssistantLoadError(f"{spec!r} is not an Assistant (SupportAgent) subclass")
+    if assistant_type is not None:
+        why = assistant_types.mismatch(klass, assistant_type, spec)
+        if why:
+            raise AssistantLoadError(why)
     return klass
 
 
@@ -1529,7 +1733,7 @@ def create_support_agent_for(session: "NegotiationSession", choice: Any = None,
         session.ss["support_agent_default_enabled"] = True
     session.ss.pop("assistant_presentation_override", None)  # a new Assistant decides afresh
     try:
-        klass = load_assistant_class(choice.spec)
+        klass = load_assistant_class(choice.spec, getattr(session, "assistant_type", None))
         agent = klass(session.ss, settings)
     except AssistantLoadError as e:
         _assistant_failed(session, choice, str(e) + _where(choice))
