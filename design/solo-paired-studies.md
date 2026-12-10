@@ -1,6 +1,6 @@
 # Design note: Solo and Paired studies, fair assignment, HAN opponents in HI, the game leaderboard
 
-Status: **decisions settled, nothing built yet** (2026-11-26). The next step is WP0. This note is internal and is not in the
+Status: **built** (WP0–WP9 in hani2; WP10 in scmlweb, 2026-12-10: see `scmlweb-handoff.md`). This note is internal and is not in the
 MkDocs nav (it lives outside `docs/`). It should not be published as written. Each work package
 writes its user docs into the Project Management and Study Management pages (§11).
 

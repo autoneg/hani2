@@ -235,11 +235,21 @@ minting function against its verifier (`tests/test_sso.py`). On the hani2 host,
 
 ## 7. Checklist
 
-- [ ] Seed `HI2027` / `HAN2027` (copy only missing files); remove the copy-on-every-start.
-- [ ] hani2 `env.json`: `han.current_year: 2027`, `han.submissions.2027.dir`, `guest_studies`.
-- [ ] Hand-off `next` and invitation group files point at `HI2027/play` / `HAN2027/play`.
-- [ ] Group files carry `entrant` and `own` (and `han_year` when agents are named by class path).
-- [ ] `index.json` written from `agent_placements`; `hani2 han import` / `check` run after uploads.
-- [ ] HI and HAN pages read the project board API of the active project (scmlweb config), with the
-      Tournament tab kept on HI.
-- [ ] API tokens minted per request with the shared secret.
+Done in scmlweb on 2026-12-10 (`docs/hani2-boards.md` and `docs/hi-game.md` there). What is left
+happens on the hosts, not in code.
+
+- [x] Seed `HI2027` / `HAN2027` (copy only missing files); remove the copy-on-every-start.
+- [x] hani2 settings: `han.current_year: 2027`, `han.submissions.2027.dir` and `guest_studies`, in
+      `python/{hi,han}_settings.yaml` (passed with `--settings`; the CLI reads them through
+      `HANI2_SETTINGS_OVERRIDES`), not in the hosts' `env.json`.
+- [x] Hand-off `next` and invitation group files point at `HI2027/play` / `HAN2027/play`.
+- [x] Group files carry `entrant` (`sub_<agent id>`) and `own`, with a guest twin (`_g`, `own: false`);
+      HAN game files carry `han_year`.
+- [x] `index.json` written from `agent_placements` (`php artisan admin:hani2-han-index`), then
+      `hani2 han import` / `check`.
+- [x] HI and HAN pages read the project board API of the active project (scmlweb config), with the
+      Tournament tab kept.
+- [x] API tokens minted per request with the shared secret.
+- [ ] On the server: set `HI_HANI2_API_BASE` / `HAN_HANI2_API_BASE` (the local guests), restart both
+      hani2 guests and the `tests` worker, run `admin:hani2-han-index` once HAN 2027 agents exist.
+- [ ] With the organisers: the real `hi_score` weights, and the boards' `visibility`.
