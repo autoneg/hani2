@@ -252,4 +252,5 @@ happens on the hosts, not in code.
 - [x] API tokens minted per request with the shared secret.
 - [ ] On the server: set `HI_HANI2_API_BASE` / `HAN_HANI2_API_BASE` (the local guests), restart both
       hani2 guests and the `tests` worker, run `admin:hani2-han-index` once HAN 2027 agents exist.
-- [ ] With the organisers: the real `hi_score` weights, and the boards' `visibility`.
+- [x] Boards are `visibility: public` (decided 2026-12-10).
+- [ ] With the organisers: the real `hi_score` weights.
