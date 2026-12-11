@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-11)
 
 **Settings for every model entry.** Each entry of a model chain or sequence has a settings panel in
 the console instead of a text box. It offers thinking (on/off, or a token budget for Anthropic and
