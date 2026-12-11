@@ -118,6 +118,16 @@ def pairing_scope(session: NegotiationSession) -> str:
     return str(info.pairing_effective.get("scope") or "project")
 
 
+def account(session: NegotiationSession) -> str:
+    """The login a session belongs to. An admin playing ``?as_participant=1`` runs a second session as
+    ``<login>~participant`` (``admin_viewer``: the login), so both of that person's sessions give the login."""
+    viewer = getattr(session, "admin_viewer", None)
+    if viewer:
+        return str(viewer)
+    user = str(getattr(session, "user", "") or "")
+    return user.removesuffix("~participant")
+
+
 def match_key(session: NegotiationSession) -> str:
     """The lobby key of a session: ``?match=<code>`` when codes are allowed, else by the study's
     ``pairing.scope``: ``study:<project>/<study>``, ``project:<project>`` (the default), or, for
@@ -503,6 +513,8 @@ class Lobby:
                 return False
             if host.sid in getattr(s, "_avoid_sids", ()) or s.sid in getattr(host, "_avoid_sids", ()):
                 return False  # these two were just separated (one did not press Start)
+            if account(host) and account(host) == account(s):
+                return False  # one person in two sessions (an admin's own view and its ?as_participant=1 one)
             return True
 
     def pair(self, s: NegotiationSession, want_assistant: Any = False, has_assistant: bool = False,

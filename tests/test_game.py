@@ -56,6 +56,23 @@ def test_human_first_pairs_any_human_kind(hani2_home):
     assert a.snapshot()["opponent_kind"] == "human" and b.snapshot()["opponent_kind"] == "human+assistant"
 
 
+def test_an_admin_is_never_paired_with_their_own_participant_session(hani2_home):
+    game_study(hani2_home)
+    # the ?as_participant=1 session of admin "anac_1" waits for a person ...
+    p = play("anac_1~participant", load=False)
+    p.admin_viewer = "anac_1"
+    p.load()
+    assert p.match is not None and not p.match.paired
+    # ... the same admin opens the admin view of the same study: not a partner for that seat
+    a = play("anac_1", is_admin=True)
+    assert a.match is not p.match and not (a.match and a.match.paired)
+    assert matches.LOBBY.n_waiting() == 2
+    # another person still meets one of them
+    b = play("bob")
+    assert b.match is not None and b.match.paired and matches.account(b.match.other(b)) == "anac_1"
+    assert matches.account(p) == matches.account(a) == "anac_1"
+
+
 def test_human_first_never_draws_the_ai_while_looking(hani2_home):
     game_study(hani2_home)
     for i in range(6):
