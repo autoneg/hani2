@@ -338,3 +338,20 @@ class OverTools(Assistant):
     """Opens over the tool area, in the open tool's place."""
 
     presentation = {"place": "tools"}
+
+
+def test_admins_get_the_same_time_and_round_limits_and_may_change_them(layered):
+    """An admin session starts with the study's time and round limits, like a participant's; only an
+    admin may change them."""
+    from hani2.testing import TestSession, _Collector
+
+    def session(is_admin):
+        return TestSession(f"t:{is_admin}", "u", mode="main", is_admin=is_admin, query={}, hub=_Collector(), study="P/s1")
+
+    admin, participant = session(True), session(False)
+    for key, value in (("time_limit", 400), ("n_steps", 22)):
+        assert admin.admin_prefs[key] == participant.admin_prefs[key] == value
+    assert admin._mechanism_params()["time_limit"] == 400.0
+    assert admin.set_pref("time_limit", 60) and admin.admin_prefs["time_limit"] == 60
+    assert admin.set_pref("n_steps", 5) and admin.admin_prefs["n_steps"] == 5
+    assert not participant.set_pref("time_limit", 60) and participant.admin_prefs["time_limit"] == 400

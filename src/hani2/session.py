@@ -388,7 +388,8 @@ class NegotiationSession:
             self.admin_prefs["allow_tool_switch"] = False
             self.admin_prefs["allow_moving_tools"] = False
         if self.is_admin:
-            self.admin_prefs["time_limit"] = None
+            # admins play under the same time and round limits as participants (they can change
+            # them in the admin settings); they also see the opponent's type
             self.admin_prefs["show_opponent_type"] = True
         if mode == "guest":
             self.admin_prefs["load_existing"] = str(self.query.get("load_existing", "")).strip().lower() in ("1", "true", "yes", "on")

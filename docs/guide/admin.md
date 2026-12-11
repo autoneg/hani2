@@ -458,7 +458,7 @@ The `admin` account cannot be demoted or deleted, and you cannot delete your own
 
 An administrator negotiating on `/app` (or on `/play` while logged in) gets more than a participant:
 
-- The **Admin** badge and the opponent's name in the header, and no time limit by default (`time_limit` starts as none for admins).
+- The **Admin** badge and the opponent's name in the header. Admins play under the same time and round limits as participants; they can change them in the admin settings.
 - The **Scenario** picker before each negotiation: a scenario type and a scenario name, then **Load**.
 - The **Opponent for the next negotiation** picker, with suggestions from every opponent group. Leave it empty for a random opponent from the pool.
 - In the counter-offer editor: **Text only**, **Offer from message** and **Write message**.

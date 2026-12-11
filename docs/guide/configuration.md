@@ -162,7 +162,7 @@ Default values of the per-session negotiation settings. Every key below may appe
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `n_steps` | `100` | Maximum number of negotiation steps. `null` for no step limit. |
-| `time_limit` | `300` | Time limit in seconds. `null` for no time limit. Always `null` for admin sessions. |
+| `time_limit` | `300` | Time limit in seconds. `null` for no time limit. Admin sessions get the same limit. |
 | `pend` | `0.0` | Probability that the negotiation ends at each step. |
 | `pend_per_second` | `0.0` | Probability that the negotiation ends per second. |
 | `step_time_limit` | `null` | Time limit of a single step in seconds. |
