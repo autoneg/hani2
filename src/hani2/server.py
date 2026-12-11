@@ -534,13 +534,16 @@ def _api_session(request: Request, response: Response, body: dict, query: dict, 
         fresh=bool(body.get("fresh")) or stale,
         init=lambda s: s.load(),
     )
+    # the login the session belongs to: an admin's ?as_participant=1 session runs as "<login>~participant",
+    # but the website's hand-off (last_handoff) is recorded on the login itself
+    acct = viewer or user
     if not created:
         s.query.update(query)
-        if mode == "main" and user and user.startswith(tuple(sso.reserved_prefixes())):
-            _new_round_after_handoff(s, auth.get_meta(user))
+        if mode == "main" and acct and acct.startswith(tuple(sso.reserved_prefixes())):
+            _new_round_after_handoff(s, auth.get_meta(acct))
         s.refresh_assistant(getattr(s, "round_plan", None))  # a new ?group= may name another Assistant
-    elif mode == "main" and user:
-        s._handoff_seen = float(auth.get_meta(user).get("last_handoff") or 0)
+    elif mode == "main" and acct:
+        s._handoff_seen = float(auth.get_meta(acct).get("last_handoff") or 0)
     s.last_seen = time.time()
     return {"sid": sid}
 

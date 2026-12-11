@@ -384,6 +384,34 @@ def test_a_page_load_after_demotion_gets_a_new_non_admin_session(client, hani2_h
     assert e.value.code == 4404 and hub.get(psid) is None
 
 
+@pytest.mark.parametrize("as_participant", [False, True])
+def test_a_new_play_click_after_a_finished_game_opens_a_new_round(client, hani2_home, as_participant):
+    """The website's hand-off is recorded on the login, also for an admin playing as a participant
+    (whose session runs as "<login>~participant"): a new click after a finished game opens a new round,
+    a page reload does not."""
+    import time
+
+    from hani2.server import hub
+
+    _trusting(hani2_home)
+    query = {"as_participant": "1"} if as_participant else {}
+    go(client, sso.sign(claims(admin=True), SECRET))
+    sid = client.post("/api/session", json={"mode": "main", "query": query}).json()["sid"]
+    s = hub.get(sid)
+    assert bool(s.admin_viewer) == as_participant
+    s.phase = "ended"
+    client.post("/api/session", json={"mode": "main", "query": query})  # a reload: still the result
+    time.sleep(0.5)
+    assert hub.get(sid) is s and s.phase == "ended"
+    time.sleep(0.05)
+    go(client, sso.sign(claims(admin=True), SECRET))  # Play again on the website
+    client.post("/api/session", json={"mode": "main", "query": query})
+    deadline = time.time() + 10
+    while s.phase == "ended" and time.time() < deadline:
+        time.sleep(0.05)
+    assert hub.get(sid) is s and s.phase != "ended"
+
+
 def test_remove_admin_on_the_users_page_ends_a_claim_grant(client, hani2_home):
     from hani2.server import hub
 
