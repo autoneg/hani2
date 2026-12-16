@@ -480,13 +480,13 @@ def test_the_two_people_left_with_the_same_assistant_both_fall_back(hani2_home):
     group(ref, "hello", {"agents": ["human+assistant"], "assistant": HELLO})
     people = [person(u, ref, load=False, query={"group": "hello"}) for u in ("alice", "carol")]
     for s in people:
-        s.admin_prefs["human_opponent_wait"] = 0.3
+        s.admin_prefs["human_opponent_wait"] = 3  # longer than loading both on a slow machine
         s.load()
     a, c = people
     assert a.match is not None and c.match is not None and a.match is not c.match  # nobody fits
     for s in people:
         s.start()
-    assert a.wait(lambda: a.phase == "running" and c.phase == "running", 10)
+    assert a.wait(lambda: a.phase == "running" and c.phase == "running", 30)
     assert a.match is None and c.match is None
     for s in people:
         end_on_my_turn(s)

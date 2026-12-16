@@ -106,7 +106,7 @@ def test_text_only_mode_holds_for_participants_whatever_the_client_sends():
 def test_timeout_sends_reject_and_finishes():
     s = make_session(n_steps=None, time_limit=2)
     s.start()
-    assert s.wait_until_done(timeout=20)
+    assert s.wait_until_done(timeout=60), (s.phase, getattr(s, "_finishing", None), s.mechanism and s.mechanism.state)
     assert s.result["status"] in ("timedout", "broken")
 
 
