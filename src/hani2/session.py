@@ -425,6 +425,8 @@ class NegotiationSession:
         self.draft_text: str = ""
         self.thinking = False
         self.deadline: float | None = None
+        #: when this round's time limit started (``time.perf_counter_ns``; ``None``: no limit, or a match)
+        self._clock_start_ns: int | None = None
         self.result: dict[str, Any] | None = None
         self.human_action: SAOResponse = SAOResponse(ResponseType.REJECT_OFFER, None)
         self.human_last_offer: Outcome | None = None
@@ -2977,6 +2979,12 @@ class NegotiationSession:
             self.ss["start_at_dt"] = datetime.now()
             tl = self.mechanism.nmi.time_limit if self.mechanism else None
             self.deadline = (time.time() + float(tl)) if tl and tl != float("inf") else None
+            if self.match is None:  # a match keeps its own start (_make_match_mechanism)
+                # negmas starts its clock at the first step, which may come much later (a slow start,
+                # or a participant who moves first and waits): the limit runs from here instead, as
+                # the participant's countdown does (set back after each step: before the first one, negmas
+                # would time out a negotiation that never started, which is never ``done``)
+                self._clock_start_ns = time.perf_counter_ns() if self.deadline is not None else None
         self._mark_paired_used()
         if self.match is not None:
             self._start_past_negotiations(None)  # a person: the run-time opponent cannot play them
@@ -3429,9 +3437,17 @@ class NegotiationSession:
                 if not s.ss.get("pairing"):
                     s.ss["pairing"] = match.pairing or ("code" if str(match.key).startswith("code:") else "random")
 
+    def _rewind_own_clock(self, m) -> None:
+        """Against an AI opponent: keep the mechanism's clock on the participant's countdown (negmas
+        restarts it during the first step)."""
+        self._set_clock_back(self._clock_start_ns, m)
+
+    @classmethod
+    def _rewind_clock(cls, match, m) -> None:
+        cls._set_clock_back(getattr(match, "start_ns", None), m)
+
     @staticmethod
-    def _rewind_clock(match, m) -> None:
-        start = getattr(match, "start_ns", None)
+    def _set_clock_back(start: int | None, m) -> None:
         cur = getattr(m, "_start_time", None)
         if start is not None and cur is not None and cur > start:
             m._start_time = start
@@ -3709,14 +3725,16 @@ class NegotiationSession:
         ``on_accepted`` runs under the lock only once the action is taken, so a refused
         action (not the human's turn, double click) changes and logs nothing."""
         with self.lock:
-            if not self.is_my_turn() or self.thinking:
-                return False
-            if on_accepted is not None:
-                on_accepted()
-            self.thinking = True
-            self.highlights = []
-            self._pending_actor = self._actor()
-        self.push_state()
+            accepted = self.is_my_turn() and not self.thinking
+            if accepted:
+                if on_accepted is not None:
+                    on_accepted()
+                self.thinking = True
+                self.highlights = []
+                self._pending_actor = self._actor()
+        self.push_state()  # also when refused: the page acted on a turn that is not open, so show it the real one
+        if not accepted:
+            return False
         self.submit(self._advance, response)
         return True
 
@@ -3724,20 +3742,17 @@ class NegotiationSession:
         if self.match is not None:
             self._advance_match(response)
             return
-        if not self.step_lock.acquire(blocking=False):
-            return
-        try:
+        with self.step_lock:  # wait for it: the action was accepted, so it must never be dropped
             m = self.mechanism
             if m is None or m.state.done:
                 return
             self.human_action = response
             with rec.llm_role("opponent"):
                 m.step()
+            self._rewind_own_clock(m)
             with self.lock:
                 self._record_new_trace()
             self._tools_hook("action_executed", response)
-        finally:
-            self.step_lock.release()
         # finish (or continue) outside the step lock, so a new round can start right away
         if m.state.done:
             self._finish()
@@ -3787,14 +3802,16 @@ class NegotiationSession:
             while not m.state.done and m.next_negotitor_ids()[0] != human_id:
                 with rec.llm_role("opponent"):
                     m.step()
+                self._rewind_own_clock(m)
                 with self.lock:
                     self._record_new_trace()
             with self.lock:
                 if not m.state.done:
                     # fill the counter-offer fields before the turn is visible as ours
                     self._init_draft()
-                # held a little longer while the Assistant chooses the starting offer (_on_human_turn)
-                self.thinking = not m.state.done and self._wants_starting_offer()
+                # the turn opens in _on_human_turn, once the step lock is free: an action taken
+                # before that would meet the lock, or be reopened under the participant
+                self.thinking = not m.state.done
         finally:
             self.step_lock.release()
         if m.state.done:
@@ -4211,13 +4228,14 @@ class NegotiationSession:
     # ------------------------------------------------------------------ #
     # Timeout                                                             #
     # ------------------------------------------------------------------ #
-    def _schedule_timeout(self) -> None:
+    def _schedule_timeout(self, after: float | None = None) -> None:
+        """Arm the time-limit timer: just past the deadline, or in ``after`` seconds."""
         if self._timer is not None:
             self._timer.cancel()
             self._timer = None
         if self.deadline is None or self.closed:
             return
-        delay = max(0.0, self.deadline - time.time()) + 0.25
+        delay = after if after is not None else max(0.0, self.deadline - time.time()) + 0.25
         self._timer = threading.Timer(delay, self.in_study(self._on_timeout))
         self._timer.daemon = True
         self._timer.start()
@@ -4228,8 +4246,13 @@ class NegotiationSession:
         if self.autopilot_active:
             self._schedule_timeout()
             return
+        if self.deadline is None or time.time() < self.deadline:
+            self._schedule_timeout()  # a timer of the previous round that fired late
+            return
         if self.is_my_turn() and not self.thinking:
             self.toast("Time's up!", "warning")
+            # look again until the round is finished (_finish cancels this): one action may not end it
+            self._schedule_timeout(after=2.0)
             self.act(SAOResponse(ResponseType.REJECT_OFFER, self.human_last_offer))
         else:
             # the opponent's own step will notice the timeout; check again shortly

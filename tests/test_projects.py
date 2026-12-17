@@ -158,8 +158,11 @@ def _play_prolific_round(client, prefix, pid):
         issue = st["scenario"]["issues"][0]
         value = issue["values"][0] if issue.get("values") else issue["min"]
         ws.send_text(json.dumps({"type": "send", "values": {issue["name"]: value}}))
-        recv_until(ws, lambda m: m["type"] == "state" and m["state"]["negotiation"]["is_my_turn"]
-                   and not m["state"]["negotiation"]["thinking"] or m["type"] == "state" and m["state"]["phase"] == "ended")
+        # our turn again *after* our offer: a state sent before the server read the offer also says "our
+        # turn", and an "end" sent on it meets the opponent's turn and is refused
+        recv_until(ws, lambda m: m["type"] == "state" and (m["state"]["phase"] == "ended" or (
+            any(h.get("by") == "human" for h in m["state"]["history"])
+            and m["state"]["negotiation"]["is_my_turn"] and not m["state"]["negotiation"]["thinking"])))
         ws.send_text(json.dumps({"type": "end"}))
         recv_until(ws, lambda m: m["type"] == "state" and m["state"]["phase"] in ("ended", "questionnaire", "finished"))
     return sid

@@ -43,14 +43,15 @@ def test_two_participants_negotiate_with_each_other(e2e_browser, human_server):
         a.get_by_role("button", name="Start negotiation").click()
         expect(a.get_by_text("Waiting for the other participant…")).to_be_visible()
         b.get_by_role("button", name="Start negotiation").click()
-        # one side moves first; the other waits for it
-        wa, wb = a.get_by_text("Waiting for your opponent…"), b.get_by_text("Waiting for your opponent…")
+        # one side moves first; the other waits for it (until the first turn opens, both may say they wait)
+        ca_, cb_ = (p.get_by_role("button", name="Counter-offer") for p in (a, b))
         for _ in range(150):
-            if wa.count() or wb.count():
+            if ca_.is_enabled() or cb_.is_enabled():
                 break
             a.wait_for_timeout(100)
-        assert wa.count() + wb.count() == 1, "exactly one side waits for the other"
-        mover, other = (b, a) if wa.count() else (a, b)
+        assert ca_.is_enabled() != cb_.is_enabled(), "exactly one side has the first turn"
+        mover, other = (a, b) if ca_.is_enabled() else (b, a)
+        expect(other.get_by_text("Waiting for your opponent…")).to_be_visible()
         if not mover.locator("[data-anchor=send]").get_by_role("button", name="Send offer").count():
             mover.get_by_role("button", name="Counter-offer").click()
         box = mover.get_by_placeholder(re.compile("Explain your offer"))

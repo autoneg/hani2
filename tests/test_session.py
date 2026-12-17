@@ -3,6 +3,7 @@ import time
 
 from negmas import ResponseType, SAOResponse
 
+from hani2.session import NegotiationSession
 from hani2.testing import make_session
 
 
@@ -108,6 +109,94 @@ def test_timeout_sends_reject_and_finishes():
     s.start()
     assert s.wait_until_done(timeout=60), (s.phase, getattr(s, "_finishing", None), s.mechanism and s.mechanism.state)
     assert s.result["status"] in ("timedout", "broken")
+
+
+def test_time_limit_ends_a_round_whose_first_mover_never_acts(monkeypatch):
+    """The participant moves first and does nothing: negmas has not started its clock when the limit passes."""
+    monkeypatch.setattr(NegotiationSession, "human_index", property(lambda self: 0))
+    s = make_session(n_steps=None, time_limit=1)
+    s.start()
+    assert s.wait_for_turn() and not s.mechanism.full_trace
+    assert s.wait_until_done(timeout=30), (s.phase, s.thinking, s.mechanism.state)
+    assert s.result["status"] == "timedout"
+
+
+def test_time_limit_counts_from_the_countdown_not_the_first_step(monkeypatch):
+    """A slow start: the opponent's first step comes after the limit has already passed."""
+    reveal = NegotiationSession._reveal_own_preferences
+
+    def slow(self):
+        reveal(self)
+        assert self.wait(lambda: time.time() > self.deadline, 30)
+
+    monkeypatch.setattr(NegotiationSession, "_reveal_own_preferences", slow)
+    s = make_session(n_steps=None, time_limit=1)
+    s.start()
+    assert s.wait_until_done(timeout=30), (s.phase, s.thinking, s.mechanism.state)
+    assert s.result["status"] == "timedout"
+
+
+def test_the_time_limit_is_checked_again_until_the_round_ends(monkeypatch):
+    """One "time's up" action that does not end the round is not the last one."""
+    s = make_session(n_steps=None, time_limit=1)
+    act, calls = s.act, []
+
+    def lost_once(response, *args):
+        calls.append(response)
+        return act(response, *args) if len(calls) > 1 else False
+
+    monkeypatch.setattr(s, "act", lost_once)
+    s.start()
+    assert s.wait_until_done(timeout=30), (s.phase, calls)
+    assert len(calls) > 1 and s.result["status"] == "timedout"
+
+
+def test_an_accepted_action_is_never_dropped():
+    """The human's action meets a step that is just finishing: it waits for it."""
+    s = make_session()
+    s.start()
+    assert s.wait_for_turn()
+    with s.step_lock:
+        assert s.end()
+        time.sleep(0.3)  # the action reaches the lock while it is held
+    assert s.wait_until_done(timeout=30), (s.phase, s.thinking)
+    assert s.result["ended_by"] == "human"
+
+
+def test_the_turn_opens_only_once_the_step_is_over():
+    """While the step lock is held the turn is not shown as open."""
+    s = make_session()
+    real, seen = s.step_lock, []
+
+    class Lock:
+        acquire, locked = real.acquire, real.locked
+
+        def release(self):
+            seen.append(s.is_my_turn() and not s.thinking)
+            real.release()
+
+        def __enter__(self):
+            return real.acquire()
+
+        def __exit__(self, *exc):
+            self.release()
+
+    s.step_lock = Lock()
+    s.start()
+    assert s.wait_for_turn()
+    assert s.send_counter()["ok"]
+    assert s.wait_for_turn()
+    assert len(seen) >= 3 and not any(seen)
+
+
+def test_a_refused_action_pushes_the_real_state():
+    s = make_session()
+    s.start()
+    assert s.wait_for_turn()
+    s.thinking = True
+    before = s.hub.state_pushes
+    assert not s.end()
+    assert s.hub.state_pushes == before + 1
 
 
 def test_load_is_refused_while_running():
