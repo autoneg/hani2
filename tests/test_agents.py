@@ -1,6 +1,18 @@
 import json
 
-from hani2.agents import expand_agents, get_agent_type, make_agent, session_agent_override
+import pytest
+from negmas import ResponseType, SAOResponse
+from negmas.outcomes.common import ExtendedOutcome
+from negmas.sao import SAONegotiator, SAOState
+
+from hani2.agents import (
+    expand_agents,
+    get_agent_type,
+    make_agent,
+    no_accept_none_class,
+    no_end_class,
+    session_agent_override,
+)
 
 
 def test_groups_expand_and_dedupe():
@@ -89,3 +101,126 @@ def test_han_group_keys_follow_the_current_year(hani2_home, monkeypatch, tmp_pat
     assert agents.expand_agents(":han2027-all") == []  # no index yet: an empty group, not an error
     assert agents._builtin_known(":han2027-all")
     assert agents.expand_agents(":han2025-all") == []
+
+
+# --- any agent that runs in a negmas tournament runs as an opponent ----------------------------- #
+class _Talker(SAONegotiator):
+    """Offers its best outcome with a plain-string message, and records what it was called with."""
+
+    def answer(self, state, *got):
+        self.__dict__.setdefault("calls", []).append((state, *got))
+        return SAOResponse(ResponseType.REJECT_OFFER, self.ufun.best() if self.ufun else ("x",), "Hello")
+
+
+class DestAgent(_Talker):
+    def __call__(self, state, dest=None):
+        return self.answer(state, dest)
+
+
+class KwargsAgent(_Talker):
+    def __call__(self, state, **kwargs):
+        return self.answer(state, kwargs["dest"])
+
+
+class AllKwargsAgent(_Talker):
+    def __call__(self, **kwargs):
+        return self.answer(kwargs["state"], kwargs["dest"])
+
+
+class KeywordOnlyAgent(_Talker):
+    def __call__(self, state, *, dest):
+        return self.answer(state, dest)
+
+
+class OtherNameAgent(_Talker):
+    def __call__(self, state, receiver):
+        return self.answer(state, receiver)
+
+
+class VarArgsAgent(_Talker):
+    def __call__(self, *args):
+        return self.answer(*args)
+
+
+class StateOnlyAgent(_Talker):
+    def __call__(self, state):
+        return self.answer(state)
+
+
+CALL_FORMS = [DestAgent, KwargsAgent, AllKwargsAgent, KeywordOnlyAgent, OtherNameAgent, VarArgsAgent, StateOnlyAgent]
+WRAPPERS = [no_accept_none_class, no_end_class, lambda c: no_end_class(no_accept_none_class(c))]
+
+
+@pytest.mark.parametrize("wrap", WRAPPERS, ids=["no_accept_none", "no_end", "both"])
+@pytest.mark.parametrize("cls", CALL_FORMS, ids=lambda c: c.__name__)
+def test_wrappers_call_every_declared_form(cls, wrap):
+    agent, state = wrap(cls)(name="a"), SAOState()
+    r = agent(state=state, dest="other")  # as negmas calls it
+    assert agent.calls == [(state,) if cls is StateOnlyAgent else (state, "other")]  # once, with the destination
+    assert (r.response, r.outcome, r.data) == (ResponseType.REJECT_OFFER, ("x",), {"text": "Hello"})
+
+
+@pytest.mark.parametrize("wrap", WRAPPERS, ids=["no_accept_none", "no_end", "both"])
+def test_wrappers_do_not_repeat_a_failing_agent(wrap):
+    class Fails(_Talker):
+        def __call__(self, state, **kwargs):
+            self.answer(state)
+            raise TypeError("a bug of the agent")
+
+    agent = wrap(Fails)(name="a")
+    with pytest.raises(TypeError, match="a bug of the agent"):
+        agent(state=SAOState(), dest="other")
+    assert len(agent.calls) == 1
+
+
+def _returning(response):
+    class Fixed(SAONegotiator):
+        def __call__(self, state, **kwargs):
+            return response
+
+    return Fixed
+
+
+def test_wrappers_keep_the_text_and_change_only_the_two_refused_responses():
+    offer, empty, tabled = ("x",), SAOState(), SAOState(current_offer=("y",))
+    accept = no_accept_none_class(_returning(SAOResponse(ResponseType.ACCEPT_OFFER, offer, "deal")))(name="a")
+    r = accept(state=empty)
+    assert (r.response, r.outcome, r.data) == (ResponseType.REJECT_OFFER, None, {"text": "deal"})
+    r = accept(state=tabled)
+    assert (r.response, r.outcome, r.data) == (ResponseType.ACCEPT_OFFER, offer, {"text": "deal"})
+
+    leaves = _returning(SAOResponse(ResponseType.END_NEGOTIATION, None, "bye"))
+    r = no_end_class(leaves)(name="a")(state=tabled)
+    assert (r.response, r.outcome, r.data) == (ResponseType.REJECT_OFFER, None, {"text": "bye"})
+    r = no_accept_none_class(leaves)(name="a")(state=tabled)
+    assert (r.response, r.data) == (ResponseType.END_NEGOTIATION, {"text": "bye"})
+
+
+@pytest.mark.parametrize("wrap", WRAPPERS, ids=["no_accept_none", "no_end", "both"])
+def test_wrappers_leave_other_data_alone(wrap):
+    for data in (None, {"text": "hi", "k": 1}):
+        response = SAOResponse(ResponseType.REJECT_OFFER, ("x",), data)
+        assert wrap(_returning(response))(name="a")(state=SAOState()) is response
+    assert wrap(_returning(SAOResponse(ResponseType.REJECT_OFFER, None, "")))(name="a")(state=SAOState()).data is None
+    assert wrap(_returning(None))(name="a")(state=SAOState()) is None  # negmas: timed out
+    extended = ExtendedOutcome(("x",), data="hi")
+    r = wrap(_returning(SAOResponse(ResponseType.REJECT_OFFER, extended)))(name="a")(state=SAOState())
+    assert r.outcome.outcome == ("x",) and r.outcome.data == {"text": "hi"}
+
+
+@pytest.mark.parametrize("practice", [False, True])
+@pytest.mark.parametrize("cls", [KwargsAgent, StateOnlyAgent, OtherNameAgent], ids=lambda c: c.__name__)
+def test_a_session_runs_with_a_plain_string_talker(cls, practice, monkeypatch):
+    from hani2 import session as session_module
+    from hani2.testing import make_session
+
+    monkeypatch.setattr(session_module, "make_agent", lambda spec, *a, **k: make_agent(cls, *a, **{**k, "practice": practice}))
+    s = make_session(n_steps=6)
+    s.start()
+    assert s.wait_for_turn()
+    s.play_counters(10, text="my offer")
+    assert s.wait_until_done()
+    assert not s.mechanism.state.has_error
+    assert any(row.text == "Hello" for row in s.mechanism.full_trace)
+    said = [h for h in s.history if h.get("by") == "agent" and h.get("text") == "Hello"]
+    assert said and all(h["offer"] is not None for h in said)

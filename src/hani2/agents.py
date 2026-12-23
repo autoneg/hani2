@@ -8,14 +8,17 @@ participant group file ``<results>/groups/<key>.json`` expands to that list.
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from negmas import ResponseType
 from negmas.helpers import get_class
 from negmas.negotiators import Negotiator
+from negmas.outcomes.common import ExtendedOutcome
 from negmas.sao import SAOResponse
 from hani2.config import load_llm_settings, results_root
 
@@ -620,8 +623,6 @@ def _ctor_accepts(klass, param: str) -> bool:
     setting the constructor can actually receive; injecting a name the agent
     also passes to ``super().__init__`` via ``**kwargs`` would be a
     duplicate-keyword ``TypeError``."""
-    import inspect
-
     try:
         sig = inspect.signature(klass.__init__)
     except (TypeError, ValueError):
@@ -631,6 +632,54 @@ def _ctor_accepts(klass, param: str) -> bool:
         inspect.Parameter.POSITIONAL_OR_KEYWORD,
         inspect.Parameter.KEYWORD_ONLY,
     )
+
+
+def _agent_caller(base: type) -> Callable[[Any, SAOState, str | None], SAOResponse | None]:
+    """How to call ``base.__call__`` with a state and a destination.
+
+    negmas passes both by keyword and, when that fails, only the state. So an agent may be declared
+    ``(self, state, dest=None)``, ``(self, state, **kwargs)`` or ``(self, state)``. A second argument
+    with another name gets the destination by position. The form is chosen from the signature, never by
+    trying one and catching the error: that would run an agent that fails inside its own code twice.
+    """
+    call = base.__call__
+    try:
+        params = list(inspect.signature(call).parameters.values())[1:]  # without self
+    except (TypeError, ValueError):
+        return lambda agent, state, dest: call(agent, state=state, dest=dest)
+    P = inspect.Parameter
+    by_name = {p.name for p in params if p.kind in (P.POSITIONAL_OR_KEYWORD, P.KEYWORD_ONLY)}
+    n_slots = sum(p.kind in (P.POSITIONAL_ONLY, P.POSITIONAL_OR_KEYWORD) for p in params)
+    var_args = any(p.kind is P.VAR_POSITIONAL for p in params)
+    var_kwargs = any(p.kind is P.VAR_KEYWORD for p in params)
+    state_by_name = "state" in by_name or (var_kwargs and not n_slots)
+    if "dest" in by_name or var_kwargs:
+        if state_by_name:
+            return lambda agent, state, dest: call(agent, state=state, dest=dest)
+        return lambda agent, state, dest: call(agent, state, dest=dest)
+    if n_slots > 1 or var_args:
+        return lambda agent, state, dest: call(agent, state, dest)
+    if state_by_name:
+        return lambda agent, state, dest: call(agent, state=state)
+    return lambda agent, state, dest: call(agent, state)
+
+
+def _text_as_data(response: SAOResponse | None) -> SAOResponse | None:
+    """``response`` with a plain-string ``data`` turned into ``{"text": ...}``.
+
+    negmas runs an agent that returns ``SAOResponse(..., data="Hello")``, but its ``full_trace`` (which
+    HANI2 reads after every step) needs a dict. The response type and the offer never change."""
+    if response is None:
+        return None
+    outcome, data = response.outcome, response.data
+    if isinstance(outcome, ExtendedOutcome) and isinstance(outcome.data, str):
+        # negmas takes the data of an extended offer instead of the response's
+        outcome = ExtendedOutcome(outcome.outcome, outcome.outcome_space, {"text": outcome.data} if outcome.data else None)
+    if isinstance(data, str):
+        data = {"text": data} if data else None
+    if outcome is response.outcome and data is response.data:
+        return response
+    return SAOResponse(response.response, outcome, data)
 
 
 # Cache of "no-accept-None" subclasses keyed by the original agent class, so we
@@ -656,8 +705,12 @@ def no_accept_none_class(base: type) -> type:
     if wrapped is not None:
         return wrapped
 
-    def __call__(self, state: SAOState, dest: str | None = None) -> SAOResponse:
-        response = base.__call__(self, state, dest)
+    call = _agent_caller(base)
+
+    def __call__(self, state: SAOState, dest: str | None = None) -> SAOResponse | None:
+        response = _text_as_data(call(self, state, dest))
+        if response is None:
+            return None  # negmas ends the negotiation as timed out
         if (
             response.response == ResponseType.ACCEPT_OFFER
             and state.current_offer is None
@@ -697,8 +750,12 @@ def no_end_class(base: type) -> type:
     if wrapped is not None:
         return wrapped
 
-    def __call__(self, state: SAOState, dest: str | None = None) -> SAOResponse:
-        response = base.__call__(self, state, dest)
+    call = _agent_caller(base)
+
+    def __call__(self, state: SAOState, dest: str | None = None) -> SAOResponse | None:
+        response = _text_as_data(call(self, state, dest))
+        if response is None:
+            return None
         if response.response == ResponseType.END_NEGOTIATION:
             return SAOResponse(ResponseType.REJECT_OFFER, None, response.data)
         return response

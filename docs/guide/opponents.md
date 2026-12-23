@@ -259,7 +259,7 @@ Admin sessions also show the opponent's name in the interface. For other partici
 
 ## What HANI2 does to an opponent
 
-`hani2.agents.make_agent()` builds the opponent. Besides instantiating the class, it does three things.
+`hani2.agents.make_agent()` builds the opponent. Besides instantiating the class, it does four things.
 
 ### LLM model injection
 
@@ -279,6 +279,15 @@ Two wrappers change the opponent's class at runtime:
 - **No ending in practice rounds.** In a practice round, an attempt by the opponent to end the negotiation becomes a "no counter-offer" response, so a participant who is still learning the interface never sees the opponent walk away. Real rounds keep the unwrapped behaviour.
 
 The wrapped class names start with `NoAcceptNone_` and `NoEnd_`. The `agent_type` column in `results.csv` keeps the spec you configured, not the wrapper name.
+
+### Tournament agents run unchanged
+
+An agent that runs in a NegMAS tournament also runs as an opponent:
+
+- Its `__call__` may be declared `(self, state, dest=None)`, `(self, state, **kwargs)` or `(self, state)`. HANI2 reads the signature and passes `dest` by name when the agent takes it. A second argument with another name gets it by position.
+- A message returned as a plain string, `SAOResponse(response, offer, "Hello")`, is shown like `SAOResponse(response, offer, {"text": "Hello"})`.
+
+Neither changes the agent's response or offer.
 
 ### Verbose mode
 
