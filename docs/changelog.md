@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.4.1 (2026-12-23)
+
+**Any agent that runs in a NegMAS tournament runs as an opponent.** Two kinds of agent failed on their
+first turn: those that declare `__call__(self, state, **kwargs)` or `__call__(self, state)`, and those
+that return their message as a plain string (`SAOResponse(..., data="Hello")`) instead of
+`{"text": "Hello"}`. Both now work, in real and practice rounds. The agent's responses and offers do not
+change. An agent that returns no response at all now times out the negotiation, as in NegMAS.
+
+**Time limits.**
+
+- A negotiation always ends at its time limit. The limit runs from the participant's countdown. Before,
+  a participant who moved first and did nothing was never timed out, and a slow start delayed the limit.
+- Admins now play under the same time and round limits as participants by default. They can change both
+  in the admin settings.
+
+**Fixes.**
+
+- An action taken just as the previous step was finishing was dropped, and the session then waited
+  forever. The action now waits for that step.
+- A refused action sends the page the real state.
+- An admin playing with `?as_participant=1` is never paired with their own other session, and a new
+  click on Play opens a new round for them instead of the old result.
+- The test suite also runs on Windows in CI.
+
 ## 0.4.0 (2026-12-11)
 
 **Settings for every model entry.** Each entry of a model chain or sequence has a settings panel in
